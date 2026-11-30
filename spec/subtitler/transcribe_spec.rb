@@ -41,13 +41,21 @@ RSpec.describe Subtitler do
     expect(described_class.transcribe('/tmp/input.mp4')).to have_attributes(language: nil, text: '', entries: [])
   end
 
-  it 'transcribes Demucs vocals without Silero VAD' do
+  it 'transcribes Demucs vocals whole when Silero finds speech' do
     transcript = Subtitler::Subtitle.new(language: 'en')
+    allow(VoiceActivity).to receive(:detect).with('/tmp/vocals.wav').and_return(ranges([0.5, 2.0]))
     expect(VoiceActivity).not_to receive(:with_speech)
     expect(described_class).to receive(:transcribe_with_backend)
       .with('/tmp/vocals.wav')
       .and_return(transcript)
 
     expect(described_class.transcribe_vocals('/tmp/vocals.wav')).to equal(transcript)
+  end
+
+  it 'skips Whisper for Demucs vocals when Silero finds no speech' do
+    allow(VoiceActivity).to receive(:detect).with('/tmp/vocals.wav').and_return(ranges)
+    expect(described_class).not_to receive(:transcribe_with_backend)
+
+    expect(described_class.transcribe_vocals('/tmp/vocals.wav')).to have_attributes(language: nil, text: '', entries: [])
   end
 end

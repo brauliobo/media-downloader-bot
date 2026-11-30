@@ -14,12 +14,14 @@ class Subtitler
       next Subtitle.new if speech.nil?
 
       stl&.update STATUS_TRANSCRIBING
-      VoiceActivity.restore_timing!(transcribe_vocals(speech, **options), ranges)
+      VoiceActivity.restore_timing!(transcribe_with_backend(speech, **options), ranges)
     end
   end
 
-  # Isolated vocals (after Demucs): Whisper only.
+  # Isolated vocals (after Demucs): whisper.cpp answers 500 to audio without speech, so Silero only gates it.
   def self.transcribe_vocals(path, **options)
+    return Subtitle.new if VoiceActivity.detect(path).empty?
+
     transcribe_with_backend(path, **options)
   end
 
