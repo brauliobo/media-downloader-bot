@@ -6,7 +6,7 @@ RSpec.describe Audiobook, '.generate_uploads hashtags' do
 
   before do
     allow(Language).to receive(:book_metadata).and_return('lang' => 'pt', 'title' => 'Caibalion', 'author' => 'Iniciados', 'gender' => 'male')
-    allow(AI::ClaudeProxy).to receive(:json_prompt) { |text, **| prompt << text; %w[Hermetismo Filosofia Universo].map { |tag| {'tag' => tag, 'detail' => ''} } }
+    allow(AI::Agy).to receive(:json_prompt) { |text, **| prompt << text; %w[Hermetismo Filosofia Universo].map { |tag| {'tag' => tag, 'detail' => ''} } }
   end
 
   def uploads(opts)
@@ -32,7 +32,7 @@ RSpec.describe Audiobook, '.generate_uploads hashtags' do
   end
 
   it 'still sends the audiobook, without hashtags, when generating them fails' do
-    allow(AI::ClaudeProxy).to receive(:json_prompt).and_raise('cli-proxy-api failed: 401')
+    allow(AI::Agy).to receive(:json_prompt).and_raise('agy failed (1): rate limited')
 
     result = uploads(hashtags: 1)
 
@@ -44,6 +44,6 @@ RSpec.describe Audiobook, '.generate_uploads hashtags' do
     result = uploads({})
 
     expect(result.map { |upload| upload.info.hashtags }).to all(be_nil)
-    expect(AI::ClaudeProxy).not_to have_received(:json_prompt)
+    expect(AI::Agy).not_to have_received(:json_prompt)
   end
 end

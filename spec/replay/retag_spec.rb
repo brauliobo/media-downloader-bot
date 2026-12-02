@@ -16,13 +16,13 @@ RSpec.describe Replay::Retag do
   after { FileUtils.remove_entry(dir) }
 
   it 'generates the hashtags from the yml posted with the book' do
-    allow(AI::ClaudeProxy).to receive(:json_prompt).and_return(%w[Hermetismo Filosofia Universo].map { |tag| { 'tag' => tag } })
+    allow(AI::Agy).to receive(:json_prompt).and_return(%w[Hermetismo Filosofia Universo].map { |tag| { 'tag' => tag } })
 
     expect(described_class.new(manager).call(item)).to eq('#Hermetismo #Filosofia #Universo')
   end
 
   it 'raises why they could not be generated' do
-    allow(AI::ClaudeProxy).to receive(:json_prompt).and_raise(JSON::ParserError, 'the model refused')
+    allow(AI::Agy).to receive(:json_prompt).and_raise(JSON::ParserError, 'the model refused')
 
     expect { described_class.new(manager).call(item) }.to raise_error(JSON::ParserError)
   end
@@ -34,7 +34,7 @@ RSpec.describe Replay::Retag do
   end
 
   it 'raises when nothing came out of the book' do
-    allow(AI::ClaudeProxy).to receive(:json_prompt).and_return([])
+    allow(AI::Agy).to receive(:json_prompt).and_return([])
 
     expect { described_class.new(manager).call(item) }.to raise_error('no hashtags came out of the book')
   end

@@ -19,7 +19,7 @@ class Hashtags
     new.call(transcription, lang: lang)
   end
 
-  def initialize(backend: AI::ClaudeProxy)
+  def initialize(backend: AI::Agy)
     @backend = backend
   end
 
