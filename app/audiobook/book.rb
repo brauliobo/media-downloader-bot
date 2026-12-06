@@ -79,7 +79,7 @@ module Audiobook
       else
         @metadata.language ||= Languages.source(@opts)
         detect_publication!
-        @lang = @metadata.language || 'en'
+        @lang = @metadata.language || Languages.speech(@opts) || 'en'
         # Handle new line-based format or legacy paragraph format
         @pages = @data.content&.lines ? pages_from_lines(@data.content.lines, @data.content.images || []) : ParagraphPages.build(@data, stl: @stl)
       end

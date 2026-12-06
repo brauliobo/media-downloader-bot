@@ -4,6 +4,7 @@ module Audiobook
   module Publication
     SAMPLE_PAGES = 5
     SCAN_PAGES   = 40
+    SAMPLE_CHARS = 4_000
     TOC_LEADER   = /(?:\.{4,}|\s{3,})\s*\d{1,4}\s*\z/
 
     module_function
@@ -11,7 +12,7 @@ module Audiobook
     # Fills in what the book does not say about itself and answers the gender of the narrator to use.
     def detect!(metadata, sample:, filename: nil, stl: nil)
       stl&.update 'Detecting book metadata'
-      info = Language.book_metadata(Language.book_input(metadata, sample, filename: filename))
+      info = Language.book_metadata(Language.book_input(metadata, sample.to_s.first(SAMPLE_CHARS), filename: filename))
       metadata.title    = info['title']  if info['title'].present?
       metadata.author   = info['author'] if info['author'].present?
       metadata.language = info['lang']   if language_missing?(metadata) && info['lang'].to_s.match?(/\A[a-z]{2}\z/)

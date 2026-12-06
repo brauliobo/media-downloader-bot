@@ -150,4 +150,14 @@ RSpec.describe Audiobook::Parsers::Epub do
       )
     end
   end
+
+  it 'extracts title, author, and normalized language from OPF metadata' do
+    Dir.mktmpdir do |dir|
+      path = build_markup_epub(dir, '<p>Olá mundo.</p>')
+      data = described_class.extract_data(path)
+
+      expect(data.metadata.title).to eq('Test')
+      expect(data.metadata.language).to eq('en')
+    end
+  end
 end

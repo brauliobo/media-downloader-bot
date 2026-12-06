@@ -42,9 +42,19 @@ module Audiobook
         page_count = estimated_pages!(lines, [cursor.max, cursor.current, lines.map(&:page).max || 1].max, opts)
 
         SymMash.new(
-          metadata: SymMash.new(page_count: page_count),
+          metadata: epub_metadata(book, page_count),
           content: SymMash.new(lines: lines, images: []),
           opts: opts
+        )
+      end
+
+      def self.epub_metadata(book, page_count)
+        meta = book.metadata
+        SymMash.new(
+          page_count: page_count,
+          title: meta&.title.to_s.strip.presence,
+          author: Array(meta&.creators).map { |c| c.content.to_s.strip }.reject(&:empty?).join(', ').presence,
+          language: Array(meta&.languages).filter_map { |l| Language::Code.normalize(l.content) }.first
         )
       end
 
