@@ -36,13 +36,21 @@ module Tracked
       job.to_api
     end
 
-    # Puts failed items back in line and wakes their jobs up; returns how many. With `discard` the done ones go too, after
-    # deleting from their chats whatever was sent for them: they are reprocessed from scratch.
+    # Puts failed items back in line and wakes their jobs up; returns how many. Deletes live failure replies right away
+    # (with `discard`, all live messages go and done items are reprocessed from scratch).
     def retry_items(ids, discard: false)
       items = JobItem.where(id: ids, status: discard ? %w[done failed] : 'failed')
       jobs  = items.select_map(:job_id).uniq
-      items.all.each { |item| item.messages_dataset.live.each { |message| handler_for(item.kind).delete_message(message) } } if discard
+      items.all.each do |item|
+        messages = discard ? item.messages_dataset.live : item.messages_dataset.live.failures
+        messages.each { |message| handler_for(item.kind).delete_message(message) }
+      end
       items.update({ status: 'pending', error: nil, finished_at: nil, updated_at: Time.now }.merge(discard ? { attempts: 0 } : {})).tap { jobs.each { |id| resume(id) } }
+    end
+
+    # Puts every failed item of a job back in line (deleting its failure replies) and wakes the job up.
+    def retry_failed(job_id)
+      retry_items(JobItem.failed.where(job_id: job_id).select_map(:id))
     end
 
     # Puts a new item in a job's line (nothing happens if the item is already known) and returns it.

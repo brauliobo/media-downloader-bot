@@ -86,6 +86,10 @@ module Replay
     # Removes a tracked message from the chat.
     def delete_message(message)
       delete(message.chat_id, [message.message_id])
+    rescue StandardError => e
+      raise unless e.message.match?(/not found/i)
+
+      message.deleted!
     end
 
     private

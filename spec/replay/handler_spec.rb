@@ -367,4 +367,21 @@ RSpec.describe Replay::Handler do
     expect(manager.deleted).to eq([message.message_id])
     expect(JobMessage.live.count).to eq(2)
   end
+
+  it 'deletes live failure messages immediately when retrying failed items of a job' do
+    manager = ReplayingManager.new(answers: { 12 => [{ type: 'Text', text: 'failed: EOFError' }] })
+    engine  = Tracked::Engine.new({ 'replay' => described_class.new(manager, forwarded: forwarded, replayed: legacy) }, tick: 0.01)
+    id      = engine.start(kind: 'replay', params: { chat_id: -200 })[:id]
+    Timeout.timeout(5) { sleep 0.01 until Job[id].state == 'failed' }
+
+    failed_ids = JobMessage.failures.select_map(:message_id)
+    expect(JobMessage.failures.live.count).to eq(1)
+
+    engine.stop(id)
+    manager.instance_variable_set(:@answers, {})
+    expect(engine.retry_failed(id)).to eq(1)
+
+    expect(manager.deleted).to eq(failed_ids)
+    expect(JobMessage.failures.live.count).to eq(0)
+  end
 end

@@ -31,8 +31,7 @@ module Api
     end
 
     def retry_failed
-      ids = JobItem.failed.where(job_id: params.require(:job_id)).select_map(:id)
-      render json: { retried: manager.tracked_retry_items(ids) }
+      render json: { retried: manager.tracked_retry_failed(params.require(:job_id)) }
     end
 
     private

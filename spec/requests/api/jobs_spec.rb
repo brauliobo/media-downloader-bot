@@ -15,6 +15,7 @@ RSpec.describe 'Api jobs', type: :request do
       def tracked_retag(id) = (@calls << [:retag, id]) && { id: id }
       def tracked_retag_items(ids) = (@calls << [:retag_items, ids]) && ids.size
       def tracked_retry_items(ids, discard: false) = (@calls << [:retry, ids, discard]) && ids.size
+      def tracked_retry_failed(job_id) = tracked_retry_items(JobItem.failed.where(job_id: job_id).select_map(:id))
       def tracked_delete_message(id) = (@calls << [:delete, id]) && { id: id }
     end.new
   end
