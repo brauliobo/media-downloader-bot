@@ -74,6 +74,15 @@ RSpec.describe Bot::Jobs, 'leases' do
     expect(BotJob.select_map(:owner_id).uniq).to eq([nil])
   end
 
+  it 'still serves ownerless jobs when another user is at the limit' do
+    person = jobs.submit(other(1, 1))
+    jobs.submit(other(1, 2))
+    tracked = jobs.submit(other(2, 3), owner: nil)
+
+    expect(jobs.dequeue(worker: 'w1')).to eq(person)
+    expect(jobs.dequeue(worker: 'w2')).to eq(tracked)
+  end
+
   it 'hands a person the job before the older ownerless ones' do
     jobs.submit(other(1, 1), owner: nil)
     person = jobs.submit(other(2, 2))

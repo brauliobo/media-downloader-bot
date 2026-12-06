@@ -19,7 +19,9 @@ class BotJob < Sequel::Model(:bot_jobs)
     def saturated(queue, limit, admin) = of(queue).leased.exclude(owner_id: admin).exclude(owner_id: nil).group(:owner_id).having { count.function.* >= limit }.select(:owner_id)
 
     # What a worker may take now: not held, and not of an owner at the limit.
-    def takeable(queue, limit: Bot::UserQueue.limit, admin: Bot::MsgHelpers::ADMIN_CHAT_ID) = of(queue).claimable.exclude(owner_id: saturated(queue, limit, admin))
+    def takeable(queue, limit: Bot::UserQueue.limit, admin: Bot::MsgHelpers::ADMIN_CHAT_ID)
+      of(queue).claimable.where(Sequel.|({ owner_id: nil }, Sequel.~(owner_id: saturated(queue, limit, admin))))
+    end
 
     # People's jobs first, then the ownerless ones (tracked jobs feeding the bot): a person never waits behind a batch.
     def people_first = order(Sequel.case({ { owner_id: nil } => 1 }, 0), :created_at, :id)
