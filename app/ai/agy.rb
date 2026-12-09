@@ -1,6 +1,3 @@
-require 'open3'
-require 'tmpdir'
-
 module AI
   class Agy
     extend JSONPrompt
@@ -15,7 +12,7 @@ module AI
       cmd += ['--effort', effort] unless effort.to_s.strip.empty?
       cmd << "--print=#{text}"
 
-      out, err, st = Open3.capture3(*cmd, chdir: Dir.tmpdir)
+      out, err, st = Sh.run(cmd, chdir: Utils::Tmp.root)
       unless st.success?
         detail = err.strip.empty? ? out.strip : err.strip
         raise "agy failed (#{st.exitstatus}): #{detail}"

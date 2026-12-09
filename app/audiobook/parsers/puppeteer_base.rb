@@ -35,16 +35,11 @@ module Audiobook
       # Subclasses may override to customize capture/navigation
       def self.capture_screenshots(target_url, out_dir:, delay_ms:, stl:, limit: 0, cookies: [])
         FileUtils.mkdir_p(out_dir)
-        shots = []
-        browser = launch_browser
-        begin
+        launch_browser(out_dir) do |browser|
           page = setup_page(browser: browser, url: target_url, cookies: cookies, stl: stl)
           rewind_to_start(page, stl)
-          shots = capture_loop(page: page, out_dir: out_dir, delay_ms: delay_ms, limit: limit, stl: stl)
-        ensure
-          browser.close rescue nil
+          capture_loop(page: page, out_dir: out_dir, delay_ms: delay_ms, limit: limit, stl: stl)
         end
-        shots
       end
 
       def self.capture_limit(value)
@@ -58,17 +53,19 @@ module Audiobook
         sorted = images.sort
         # Prefer img2pdf when available; fallback to ImageMagick convert
         if Sh.which?('img2pdf')
-          system('img2pdf', *sorted, '-o', out_pdf)
+          system(Utils::Tmp.env({}), 'img2pdf', *sorted, '-o', out_pdf)
         else
-          system('convert', *sorted, out_pdf)
+          system(Utils::Tmp.env({}), 'convert', *sorted, out_pdf)
         end
         out_pdf
       end
 
       # ---------------- helpers ----------------
-      def self.launch_browser
+      def self.launch_browser(dir, &block)
         headless = ENV.key?('PUPPETEER_HEADLESS') ? (ENV['PUPPETEER_HEADLESS'] != '0') : true
-        Puppeteer.launch(headless: headless)
+        Utils::Tmp.dir('chrome-profile-', dir) do |profile|
+          Puppeteer.launch(headless: headless, user_data_dir: profile, env: Utils::Tmp.env, &block)
+        end
       end
 
       def self.setup_page(browser:, url:, cookies:, stl: nil)

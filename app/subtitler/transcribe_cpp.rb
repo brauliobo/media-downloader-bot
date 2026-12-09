@@ -1,5 +1,3 @@
-require 'open3'
-
 class Subtitler
   module TranscribeCpp
     include WhisperCpp
@@ -35,7 +33,7 @@ class Subtitler
         command.concat(['--threads', threads.to_s]) if threads.present?
         command << wav
 
-        _, transcribe_error, transcribe_status = Open3.capture3(*command)
+        _, transcribe_error, transcribe_status = Sh.run(command)
         raise "transcribe.cpp failed: #{transcribe_error}" unless transcribe_status.success?
 
         File.read(result)

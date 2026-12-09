@@ -74,7 +74,7 @@ class VoiceSeparator
     end
 
     def list_stem_entries(archive_path)
-      output, status = Open3.capture2({'LANG' => 'C'}, 'unzip', '-lqq', archive_path)
+      output, status = Open3.capture2(Utils::Tmp.env('LANG' => 'C'), 'unzip', '-lqq', archive_path)
       raise "invalid voice separation response: unzip failed (#{status.exitstatus})" unless status.success?
 
       output.each_line.filter_map do |line|
@@ -90,7 +90,7 @@ class VoiceSeparator
     end
 
     def extract_zip_files(archive_path, dir, names)
-      ok = system({'LANG' => 'C'}, 'unzip', '-o', '-j', '-qq', archive_path, *names, '-d', dir)
+      ok = system(Utils::Tmp.env('LANG' => 'C'), 'unzip', '-o', '-j', '-qq', archive_path, *names, '-d', dir)
       raise 'invalid voice separation response: unzip failed' unless ok
     end
 

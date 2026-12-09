@@ -50,12 +50,12 @@ class Zipper
     end
 
     def add_floor!(wav_path, amplitude:, loudness_lufs:, sample_rate: 22_050, ffmpeg: nil, ffmpeg_factory: nil)
-      output = sibling(wav_path, 'audio_floor')
-      FFmpeg.resolve(ffmpeg, ffmpeg_factory).add_audio_floor(
-        input: wav_path, output: output, amplitude: amplitude, loudness_lufs: loudness_lufs,
-        sample_rate: sample_rate, label: 'Failed to add audiobook audio floor'
-      )
-      replace(wav_path, output)
+      Utils::Atomic.write(wav_path) do |output|
+        FFmpeg.resolve(ffmpeg, ffmpeg_factory).add_audio_floor(
+          input: wav_path, output: output, amplitude: amplitude, loudness_lufs: loudness_lufs,
+          sample_rate: sample_rate, label: 'Failed to add audiobook audio floor'
+        )
+      end
     end
 
     # The audio at `output`, encoded with the codec at the bitrate and sped up if a speed is asked.
@@ -69,51 +69,30 @@ class Zipper
     end
 
     def with_wav(path, sample_rate: nil, channels: nil, ffmpeg: nil, ffmpeg_factory: nil, &block)
-      options = { sample_rate: sample_rate, channels: channels, ffmpeg: ffmpeg, ffmpeg_factory: ffmpeg_factory }.compact
-      wav = to_wav(path, **options)
-      File.open(wav, &block)
-    ensure
-      File.unlink wav if wav && File.exist?(wav)
+      with_audio('.wav', block) do |output|
+        FFmpeg.resolve(ffmpeg, ffmpeg_factory).audio_to_wav(
+          input: path, output: output, sample_rate: sample_rate, channels: channels, label: 'ffmpeg failed'
+        )
+      end
     end
 
     def with_speech_wav(path, **options, &block) = with_wav(path, **SPEECH, **options, &block)
 
     def with_copy(path, ffmpeg: nil, ffmpeg_factory: nil, &block)
-      audio = copy(path, ffmpeg: ffmpeg, ffmpeg_factory: ffmpeg_factory)
-      File.open(audio, &block)
-    ensure
-      File.unlink audio if audio && File.exist?(audio)
-    end
-
-    def to_wav(path, sample_rate: nil, channels: nil, ffmpeg: nil, ffmpeg_factory: nil)
-      wav = temp_audio('.wav')
-      converting do
-        FFmpeg.resolve(ffmpeg, ffmpeg_factory).audio_to_wav(
-          input: path, output: wav, sample_rate: sample_rate, channels: channels, label: 'ffmpeg failed'
-        )
+      with_audio('.mka', block) do |output|
+        FFmpeg.resolve(ffmpeg, ffmpeg_factory).extract_copy_audio(input: path, output: output, label: 'ffmpeg failed')
       end
-      wav
     end
 
-    def copy(path, ffmpeg: nil, ffmpeg_factory: nil)
-      audio = temp_audio('.mka')
-      converting { FFmpeg.resolve(ffmpeg, ffmpeg_factory).extract_copy_audio(input: path, output: audio, label: 'ffmpeg failed') }
-      audio
-    end
-
-    def temp_audio(extension) = Utils::Tmp.path('audio-', extension)
-
-    def sibling(path, prefix) = File.join(File.dirname(path), "#{prefix}_#{SecureRandom.hex 4}.wav")
-
-    def replace(path, output)
-      FileUtils.mv output, path, force: true
-      path
-    end
-
-    def converting
-      yield
-    rescue Sh::Error
-      raise 'ffmpeg failed'
+    def with_audio(extension, consumer)
+      Utils::Tmp.file('audio-', extension) do |output|
+        begin
+          yield output
+        rescue Sh::Error
+          raise 'ffmpeg failed'
+        end
+        File.open(output, &consumer)
+      end
     end
   end
 end

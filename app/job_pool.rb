@@ -26,13 +26,14 @@ class JobPool
     pool      = Concurrent::FixedThreadPool.new(jobs)
     cancelled = false
     restart   = nil
+    scope     = Utils::Tmp.scope
     items.each do |item|
       pool.post do
         next if cancelled
 
         Bot::JobRestarted.check! # a stop is waited for by the tasks under way, the rest are left for the next run
         Thread.current.priority = priority if priority
-        block.call(item)
+        Utils::Tmp.within(scope) { block.call(item) }
       rescue Bot::JobRestarted => interruption
         restart ||= interruption
         cancelled = true
@@ -70,6 +71,7 @@ class JobPool
       condition = ConditionVariable.new
       pool      = Concurrent::FixedThreadPool.new(jobs)
       cancelled = false
+      scope     = Utils::Tmp.scope
 
       items.each_with_index do |item, index|
         pool.post do
@@ -78,7 +80,7 @@ class JobPool
           Thread.current.priority = priority if priority
           result = begin
             Bot::JobRestarted.check!
-            {value: block.call(item)}
+            {value: Utils::Tmp.within(scope) { block.call(item) }}
           rescue Bot::JobRestarted
             {value: nil} # the consumer raises it at its checkpoint
           rescue => error

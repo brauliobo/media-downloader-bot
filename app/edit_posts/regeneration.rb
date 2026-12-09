@@ -1,6 +1,6 @@
 class EditPosts
   module Regeneration
-    def regenerate(manager, chat, post, source_post)
+    def regenerate(manager, chat, post, source_post, dir:)
       service = CaptureService::Service.new(manager, output: @output)
 
       text = worker_text(source_post)
@@ -16,7 +16,7 @@ class EditPosts
         msg[media[:kind].to_sym] = SymMash.new(file_id: media[:file_id], file_name: media[:file_name], mime_type: media[:mime_type])
       end
 
-      Worker.new(msg, service: service, tmpdir: @tmpdir, skip_cleanup: true).process
+      Worker.new(msg, service: service, workdir_path: dir, skip_cleanup: true).process
       service.uploads
     end
 

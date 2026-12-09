@@ -2,15 +2,8 @@ require 'rails_helper'
 
 RSpec.describe VoiceSeparator::Demucs do
   let(:dir) { Dir.mktmpdir('demucs-spec-') }
-  let(:input) { File.join(dir, 'input.mp4') }
-  let(:audio) { File.join(dir, 'input.mka') }
+  let(:input) { Rails.root.join('spec/fixtures/media/silent-1s.mp4').to_s }
   let(:out) { File.join(dir, 'stems') }
-
-  before do
-    File.write(input, 'video')
-    File.write(audio, 'audio')
-    allow(Zipper::AudioOps).to receive(:copy).and_return(audio)
-  end
 
   after { FileUtils.remove_entry(dir) if Dir.exist?(dir) }
 
@@ -52,9 +45,10 @@ RSpec.describe VoiceSeparator::Demucs do
   end
 
   it 'posts extracted audio and unpacks vocal stems' do
+    audio = nil
     expect(described_class).to receive(:stream_separate) do |file, archive|
       expect(file).to be_a(File)
-      expect(file.path).to eq(audio)
+      audio = file.path
       archive.write(stem_zip)
       200
     end
@@ -87,7 +81,11 @@ RSpec.describe VoiceSeparator::Demucs do
   end
 
   it 'preserves HTTP failure errors' do
-    stub_stems('', status: 413)
+    audio = nil
+    allow(described_class).to receive(:stream_separate) do |file, _|
+      audio = file.path
+      413
+    end
 
     expect { described_class.separate(input, dir: out) }.to raise_error('voice separation failed: 413')
     expect(File.exist?(audio)).to be(false)

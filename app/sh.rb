@@ -25,6 +25,7 @@ class Sh
   def self.run cmd, *args, env: nil, **params
     STDERR.puts(printable(cmd)) if ENV['PRINT_CMD']
     command = cmd.is_a?(Array) ? cmd : [cmd]
+    env = Utils::Tmp.env(env)
     env ? Open3.capture3(env, *command, *args, **params) : Open3.capture3(*command, *args, **params)
   end
 

@@ -1,29 +1,19 @@
 require 'rails_helper'
 
 RSpec.describe Diarizer::HTTPBackend do
-  let(:dir) { Dir.mktmpdir('diarizer-http-spec-') }
-  let(:input) { File.join(dir, 'input.mp4') }
-  let(:wav) { File.join(dir, 'input.wav') }
+  let(:input) { Rails.root.join('spec/fixtures/media/silent-1s.mp4').to_s }
   let(:api) { URI.parse('http://127.0.0.1:9000') }
-
-  before do
-    File.write(input, 'video')
-    File.write(wav, 'wav')
-    allow(Zipper::AudioOps).to receive(:to_wav)
-      .with(input, sample_rate: 16_000, channels: 1)
-      .and_return(wav)
-  end
-
-  after { FileUtils.remove_entry(dir) if Dir.exist?(dir) }
 
   it 'posts normalized audio and an explicit speaker count' do
     response = double(
       code: '200',
       body: JSON.dump(segments: [{start: 0.1, end: 1.2, speaker_id: 'SPEAKER_00'}])
     )
+    path = nil
     expect(Utils::HTTP).to receive(:post) do |url, params|
       expect(url).to eq('http://127.0.0.1:9000/v1/diarize')
       expect(params[:file]).to be_a(File)
+      path = params[:file].path
       expect(params[:speakers]).to eq('2')
       response
     end
@@ -34,7 +24,7 @@ RSpec.describe Diarizer::HTTPBackend do
     expect(output.segments.first).to have_attributes(
       start: 0.1, finish: 1.2, speaker_id: 'SPEAKER_00'
     )
-    expect(File.exist?(wav)).to be(false)
+    expect(File).not_to exist(path)
   end
 
   it 'rejects malformed service output' do

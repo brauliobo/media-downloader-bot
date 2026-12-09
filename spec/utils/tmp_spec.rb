@@ -6,8 +6,50 @@ RSpec.describe Utils::Tmp do
       described_class.within(home) do
         expect(described_class.root).to eq(home)
         expect(described_class.path('x-', '.png')).to start_with("#{home}/x-").and end_with('.png')
-        expect(`printf %s "$TMPDIR"`).to eq(home)
+        expect(Sh.run('sh', '-c', 'printf %s "$TMPDIR"').first).to eq(home)
         described_class.dir('d-') { |dir| expect(File.dirname(dir)).to eq(home) }
+        roots = Queue.new
+        JobPool.new(jobs: 2).each([nil]) { roots << described_class.root }
+        expect(roots.pop).to eq(home)
+      end
+    end
+  end
+
+  it 'keeps concurrent Ruby and subprocess scratch roots independent' do
+    previous = ENV['TMPDIR']
+    Dir.mktmpdir do |first|
+      Dir.mktmpdir do |second|
+        entered = Queue.new
+        release = Queue.new
+        worker = Thread.new do
+          described_class.within(first) do
+            entered << true
+            release.pop
+            [described_class.root, Sh.run('sh', '-c', 'printf %s "$TMPDIR"').first]
+          end
+        end
+
+        entered.pop
+        described_class.within(second) do
+          release << true
+          expect(worker.value).to eq([first, first])
+          expect(described_class.root).to eq(second)
+          expect(Sh.run('sh', '-c', 'printf %s "$TMPDIR"').first).to eq(second)
+          expect(ENV['TMPDIR']).to eq(previous)
+        end
+      end
+    end
+    expect(ENV['TMPDIR']).to eq(previous)
+  ensure
+    ENV['TMPDIR'] = previous
+  end
+
+  it 'preserves explicit subprocess environment overrides and unsets' do
+    Dir.mktmpdir do |home|
+      described_class.within(home) do
+        command = ['sh', '-c', 'printf %s "${TMPDIR-unset}:$MDB_TEST"']
+        expect(Sh.run(command, env: { 'TMPDIR' => '/override', 'MDB_TEST' => 'ok' }).first).to eq('/override:ok')
+        expect(Sh.run(command, env: { 'TMPDIR' => nil }).first).to eq('unset:')
       end
     end
   end

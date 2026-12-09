@@ -21,7 +21,7 @@ class EditPosts
   end
 
   def run
-    configure_worker_tmpdir
+    configure_worker_tmpdir unless plan?
     manager = manager_service
     chat    = resolve_chat(manager)
     posts   = select_posts(fetch_posts(manager, chat)).first(limit)
@@ -38,18 +38,23 @@ class EditPosts
     @output.puts "#{index}. post=#{post[:id]} type=#{post[:type]} source=#{source_label(source)}"
     return if plan?
 
-    upload = select_upload(post, regenerate(manager, chat, post, source))
-    return @output.puts('  no generated upload captured') unless upload
+    Utils::Tmp.dir('edit-post-', @tmpdir) do |dir|
+      upload = select_upload(post, regenerate(manager, chat, post, source, dir: dir))
+      next @output.puts('  no generated upload captured') unless upload
 
-    @output.puts "  generated type=#{upload[:type]} file=#{upload[:params][:"#{upload[:type]}_path"] || upload[:params][:file_path]}"
-    return unless apply?
+      filename = upload[:params][:"#{upload[:type]}_path"] || upload[:params][:file_path]
+      @output.puts "  generated type=#{upload[:type]} file=#{File.basename(filename.to_s)}"
+      next unless apply?
 
-    manager.edit_generated_message(chat_id: chat[:id], message_id: post[:id], text: upload[:text], type: upload[:type], parse_mode: upload[:parse_mode], **upload[:params])
-    @output.puts '  edited'
+      manager.edit_generated_message(chat_id: chat[:id], message_id: post[:id], text: upload[:text],
+                                     type: upload[:type], parse_mode: upload[:parse_mode], **upload[:params])
+      @output.puts '  edited'
+    end
   end
 
   def configure_worker_tmpdir
-    @tmpdir = @opts[:tmpdir] || Rails.root.join('tmp/edit_posts').to_s
+    runtime = ENV['RUNTIME_DIRECTORY'] if @manager
+    @tmpdir = @opts[:tmpdir] || File.join(runtime || Rails.root.join('tmp'), 'edit_posts')
     FileUtils.mkdir_p(@tmpdir)
   end
 

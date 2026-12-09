@@ -129,7 +129,7 @@ RSpec.describe Zipper::AudioOps do
       expect(File.read(source)).to eq 'speech with floor'
       expect(ffmpeg).to have_received(:add_audio_floor).with(
         input: source, amplitude: 0.001, loudness_lufs: -18,
-        output: match(%r{/audio_floor_.*\.wav\z}),
+        output: match(%r{/\.part-[^/]+-speech\.wav\z}),
         sample_rate: 24_000, label: 'Failed to add audiobook audio floor'
       )
     end
@@ -147,20 +147,51 @@ RSpec.describe Zipper::AudioOps do
     expect(ffmpeg).to have_received(:reencode_audio).with(hash_including(speed: nil))
   end
 
-  it 'preserves the WAV conversion error label' do
-    ffmpeg = ffmpeg_double
-    allow(ffmpeg).to receive(:audio_to_wav).and_raise Sh::Error.new('ffmpeg failed', 'invalid audio')
+  { with_wav: :audio_to_wav, with_copy: :extract_copy_audio }.each do |conversion, builder_method|
+    it "removes partial output when #{conversion} fails" do
+      Dir.mktmpdir('audio-failure-') do |dir|
+        ffmpeg = ffmpeg_double
+        allow(ffmpeg).to receive(builder_method) do |output:, **|
+          File.write(output, 'partial')
+          raise Sh::Error.new('ffmpeg failed', 'invalid audio')
+        end
 
-    expect {
-      described_class.to_wav '/tmp/input.mp4', ffmpeg: ffmpeg
-    }.to raise_error 'ffmpeg failed'
+        Utils::Tmp.within(dir) do
+          expect do
+            described_class.public_send(conversion, 'input.mp4', ffmpeg: ffmpeg) { raise 'unexpected output' }
+          end.to raise_error('ffmpeg failed')
+        end
+        expect(Dir.children(dir)).to be_empty
+      end
+    end
+  end
+
+  it 'removes a partial audio floor without replacing the source' do
+    Dir.mktmpdir('audio-floor-failure-') do |dir|
+      source = File.join(dir, 'original.wav')
+      File.write(source, 'source')
+      ffmpeg = ffmpeg_double
+      allow(ffmpeg).to receive(:add_audio_floor) do |output:, **|
+        File.write(output, 'partial')
+        raise Sh::Error.new('Failed to add audiobook audio floor', 'invalid audio')
+      end
+
+      expect do
+        described_class.add_floor!(source, amplitude: 0.001, loudness_lufs: -18, ffmpeg: ffmpeg)
+      end.to raise_error(Sh::Error)
+      expect(File.read(source)).to eq('source')
+      expect(Dir.children(dir)).to eq(['original.wav'])
+    end
   end
 
   it 'converts to the 16 kHz mono wav the speech models take' do
-    Tempfile.create(['speech', '.wav']) do |wav|
-      expect(described_class).to receive(:to_wav).with('/tmp/in.mp4', sample_rate: 16_000, channels: 1).and_return(wav.path)
-
-      expect { |block| described_class.with_speech_wav('/tmp/in.mp4', &block) }.to yield_control
+    ffmpeg = ffmpeg_double
+    expect(ffmpeg).to receive(:audio_to_wav).with(
+      input: 'input.mp4', output: match(/audio-.*\.wav\z/), sample_rate: 16_000, channels: 1, label: 'ffmpeg failed'
+    ) do |output:, **|
+      File.write(output, 'speech')
     end
+
+    expect(described_class.with_speech_wav('input.mp4', ffmpeg: ffmpeg, &:read)).to eq('speech')
   end
 end

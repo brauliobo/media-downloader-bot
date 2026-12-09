@@ -23,9 +23,10 @@ class Pipeline
     pending = []
     errors  = Queue.new
     pool    = Concurrent::FixedThreadPool.new(count)
+    scope   = Utils::Tmp.scope
     submit  = lambda do |group|
       pool.post do
-        Enumerable.with_peach_threads(count) { consume.call(group) }
+        Utils::Tmp.within(scope) { Enumerable.with_peach_threads(count) { consume.call(group) } }
       rescue Bot::JobRestarted
         nil # raised below, once the batches under way are over
       rescue => error

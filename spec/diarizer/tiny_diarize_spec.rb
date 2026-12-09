@@ -1,17 +1,7 @@
 require 'rails_helper'
 
 RSpec.describe Diarizer::TinyDiarize do
-  let(:dir) { Dir.mktmpdir('tinydiarize-spec-') }
-  let(:input) { File.join(dir, 'input.mp4') }
-  let(:wav) { File.join(dir, 'input.wav') }
-
-  before do
-    File.write(input, 'video')
-    File.write(wav, 'wav')
-    allow(Zipper::AudioOps).to receive(:to_wav).with(input).and_return(wav)
-  end
-
-  after { FileUtils.remove_entry(dir) if Dir.exist?(dir) }
+  let(:input) { Rails.root.join('spec/fixtures/media/silent-1s.mp4').to_s }
 
   def response_with_turns
     body = JSON.dump(
@@ -29,9 +19,11 @@ RSpec.describe Diarizer::TinyDiarize do
   it 'parses segments without root text or word arrays and assigns a unique ID to each turn' do
     response = response_with_turns
 
+    path = nil
     expect(Utils::HTTP).to receive(:post) do |url, params|
       expect(url).to eq('http://127.0.0.1:8081/inference')
       expect(params).to include(language: 'en', response_format: 'verbose_json', tinydiarize: 'true')
+      path = params[:file].path
       response
     end
 
@@ -43,7 +35,7 @@ RSpec.describe Diarizer::TinyDiarize do
     expect(output.segments.map { |segment| [segment.start, segment.finish] }).to eq(
       [[0.0, 1.0], [1.0, 2.0], [2.0, 3.0], [3.0, 4.0]]
     )
-    expect(File.exist?(wav)).to be(false)
+    expect(File).not_to exist(path)
   end
 
   it 'reuses identities when the number of speakers is known' do
@@ -52,7 +44,6 @@ RSpec.describe Diarizer::TinyDiarize do
     output = described_class.diarize(input, speakers: 2)
 
     expect(output.segments.map(&:speaker_id)).to eq([0, 1, 0, 1])
-    expect(File.exist?(wav)).to be(false)
   end
 
   it 'rejects an unpatched whisper.cpp server response' do

@@ -1,5 +1,4 @@
 require 'json'
-require 'open3'
 
 class VoiceClone
   class EmbeddingScorer
@@ -21,7 +20,7 @@ class VoiceClone
       @provider        = provider || ENV['VOICE_CLONE_EMBEDDING_PROVIDER'] || 'cuda'
       @num_threads     = (num_threads || ENV['VOICE_CLONE_EMBEDDING_THREADS'] || 1).to_i
       @normalize_audio = normalize_audio
-      @runner          = runner || Open3.method(:capture3)
+      @runner          = runner || Sh.method(:run)
     end
 
     def call(reference:, sample:)

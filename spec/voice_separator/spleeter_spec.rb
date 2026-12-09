@@ -2,15 +2,8 @@ require 'rails_helper'
 
 RSpec.describe VoiceSeparator::Spleeter do
   let(:dir) { Dir.mktmpdir('spleeter-spec-') }
-  let(:input) { File.join(dir, 'input.mp4') }
-  let(:audio) { File.join(dir, 'input.mka') }
+  let(:input) { Rails.root.join('spec/fixtures/media/silent-1s.mp4').to_s }
   let(:out) { File.join(dir, 'stems') }
-
-  before do
-    File.write(input, 'video')
-    File.write(audio, 'audio')
-    allow(Zipper::AudioOps).to receive(:copy).and_return(audio)
-  end
 
   after { FileUtils.remove_entry(dir) if Dir.exist?(dir) }
 
@@ -21,7 +14,7 @@ RSpec.describe VoiceSeparator::Spleeter do
     Dir.chdir(dir) { raise 'zip failed' unless system('zip', '-q', zip, 'vocals.wav', 'no_vocals.wav') }
 
     expect(described_class).to receive(:stream_separate) do |file, archive|
-      expect(file.path).to eq(audio)
+      expect(File.extname(file.path)).to eq('.mka')
       archive.write(File.binread(zip))
       200
     end

@@ -4,13 +4,18 @@ require 'fileutils'
 require 'digest'
 
 module Utils
-  # The one place scratch files come from. Inside +within+ the root is the job's input dir, so
-  # Ruby and every child process (tesseract, ffmpeg, gs...) keep their temporaries there, not in /tmp.
+  # Scratch paths and subprocess environments for the current job.
   module Tmp
     module_function
 
-    # Honours TMPDIR/TMP/TEMP through Dir.tmpdir.
-    def root = Dir.tmpdir
+    def root = scope || Dir.tmpdir
+
+    def scope = Thread.current.thread_variable_get(:tmp_scope)
+
+    def env(overrides = nil)
+      dir = scope
+      dir ? { 'TMPDIR' => dir }.merge(overrides || {}) : overrides
+    end
 
     def dir(prefix, parent = nil, &block) = Dir.mktmpdir(prefix, parent || root, &block)
 
@@ -25,21 +30,21 @@ module Utils
       FileUtils.rm_rf(target)
     end
 
-    # Points TMPDIR at +dir+ for the block; ENV is process-wide so worker threads and children follow.
     def within(dir)
-      previous, previous_scope = ENV['TMPDIR'], @scope
-      ENV['TMPDIR'] = @scope = dir
+      previous = scope
+      Thread.current.thread_variable_set(:tmp_scope, dir)
       yield dir
     ensure
-      ENV['TMPDIR'], @scope = previous, previous_scope
+      Thread.current.thread_variable_set(:tmp_scope, previous)
     end
 
     # Like +dir+, but inside +within+ (a job) the directory is named by +key+, what the work is about, and an interrupted block
     # leaves it: the same work run again, in the same job, resumes in it. It is removed once the block ends well.
     def resumable(prefix, key, &block)
-      return dir(prefix, &block) unless @scope
+      job = scope
+      return dir(prefix, &block) unless job
 
-      FileUtils.mkdir_p(path = File.join(@scope, "#{prefix}#{digest(key)}"))
+      FileUtils.mkdir_p(path = File.join(job, "#{prefix}#{digest(key)}"))
       prune_interrupted(path)
       yield(path).tap { FileUtils.rm_rf(path) }
     end
@@ -49,9 +54,10 @@ module Utils
 
     # The text +file+ yields under +key+ (what else the text depends on), computed once per job even if the job restarts.
     def cached(name, file, **key)
-      return yield unless @scope
+      job = scope
+      return yield unless job
 
-      path = File.join(@scope, name, digest([Digest::SHA256.file(file).hexdigest, key]))
+      path = File.join(job, name, digest([Digest::SHA256.file(file).hexdigest, key]))
       return File.read(path) if File.exist?(path)
 
       FileUtils.mkdir_p(File.dirname(path))

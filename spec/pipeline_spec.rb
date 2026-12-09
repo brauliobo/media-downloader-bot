@@ -27,6 +27,21 @@ RSpec.describe Pipeline do
     end
   end
 
+  it 'keeps the caller scratch directory in both batched stages' do
+    Dir.mktmpdir do |dir|
+      Utils::Tmp.within(dir) do
+        Enumerable.with_peach_threads(2) do
+          performed = Queue.new
+          consumed  = Queue.new
+          described_class.each([1, 2], tasks: 2, batch: 1, perform: ->(_) { performed << Utils::Tmp.root }) do
+            consumed << Utils::Tmp.root
+          end
+          expect([performed.pop, performed.pop, consumed.pop, consumed.pop]).to eq([dir] * 4)
+        end
+      end
+    end
+  end
+
   it 'keeps performing while batched consume runs' do
     Enumerable.with_peach_threads(4) do
       later   = Queue.new
