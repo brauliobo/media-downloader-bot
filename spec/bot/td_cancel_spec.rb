@@ -20,6 +20,7 @@ else
 
     before do
       allow(bot).to receive(:message_sender).and_return(sender)
+      allow(sender).to receive(:with_upload_files).and_yield(sender)
       allow(bot).to receive(:throttle!)
       allow(bot).to receive(:throttle_edit).and_yield
       stub_const('Bot::TDBot::TEXT_SEND_TIMEOUT', 0)
@@ -29,7 +30,7 @@ else
 
     it 'answers a sent text with the id Telegram gave it' do
       allow(sender).to receive(:send_text).and_return(message_id: 789)
-      described_class.message_send_outcomes[789] = described_class::SendOutcome.new(message_id: 800)
+      described_class.message_send_outcomes[[123, 789]] = described_class::SendOutcome.new(message: double(id: 800))
 
       expect(bot.send_message(msg, 'working').message_id).to eq(800)
     end
@@ -37,7 +38,7 @@ else
     it 'resolves a /stop reply to the job of its status message, by sent or final id' do
       allow(sender).to receive(:send_text).and_return(message_id: 789)
       bot.send_message(msg, 'working', cancel_job: 'job-id')
-      described_class.message_send_outcomes[789] = described_class::SendOutcome.new(message_id: 800)
+      described_class.message_send_outcomes[[123, 789]] = described_class::SendOutcome.new(message: double(id: 800))
 
       expect(bot.reply_job_id(SymMash.new(chat: {id: 123}, reply_to_message_id: 789))).to eq('job-id')
       expect(bot.reply_job_id(SymMash.new(chat: {id: 123}, reply_to_message_id: 800))).to eq('job-id')
@@ -78,7 +79,7 @@ else
 
     it 'sleeps on an asynchronous TDLib rate limit failure then re-raises' do
       error = double(code: 429, message: 'Too Many Requests: retry after 2409')
-      described_class.message_send_outcomes[789] = described_class::SendOutcome.new(error: TD::Error.new(error))
+      described_class.message_send_outcomes[[123, 789]] = described_class::SendOutcome.new(error: TD::Error.new(error))
       allow(sender).to receive(:send_audio).and_return(message_id: 789)
       allow(bot).to receive(:retry_after_seconds).and_return(0)
 
@@ -90,7 +91,7 @@ else
 
     it 'propagates asynchronous media send failures' do
       error = double(code: 400, message: 'Bad Request')
-      described_class.message_send_outcomes[789] = described_class::SendOutcome.new(error: TD::Error.new(error))
+      described_class.message_send_outcomes[[123, 789]] = described_class::SendOutcome.new(error: TD::Error.new(error))
       allow(sender).to receive(:send_audio).and_return(message_id: 789)
 
       expect do

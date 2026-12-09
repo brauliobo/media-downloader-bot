@@ -52,7 +52,7 @@ module TDBot
         flood_wait do
           bot.send(:throttle!, to_chat_id)
           sent = send_message_content(to_chat_id, topic_id.to_i, content)
-          bot.send(:wait_for_media_send, SymMash.new(message_id: sent.id), timeout: COPY_TIMEOUT).message_id
+          bot.send(:wait_for_media_send, SymMash.new(message_id: sent.id), chat_id: to_chat_id, timeout: COPY_TIMEOUT).message_id
         end
       end
 

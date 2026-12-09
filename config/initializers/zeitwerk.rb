@@ -29,6 +29,6 @@ end
 
 # tdlib is only bundled for the TD_BOT process; these need it at load time
 unless ENV['TD_BOT']
-  Rails.autoloaders.main.ignore Rails.root.join('app/bot/td_bot.rb'), Rails.root.join('app/td_bot/post_editor.rb'),
-    Rails.root.join('app/td_bot/post_editor')
+  td_only = %w[app/bot/td_bot.rb app/td_bot/post_editor.rb app/td_bot/post_editor app/td_bot/message_sender.rb app/td_bot/upload_files.rb]
+  Rails.autoloaders.main.ignore(*td_only.map { |path| Rails.root.join(path) })
 end

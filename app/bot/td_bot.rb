@@ -1,7 +1,6 @@
 require 'tdlib-ruby'
 require 'concurrent/map'
 require 'set'
-require 'fileutils'
 
 module Bot
   class TDBot < Base
@@ -13,7 +12,9 @@ module Bot
     MEDIA_SEND_TIMEOUT = 1_800
     TEXT_SEND_TIMEOUT = 120
     SEND_OUTCOME_LIMIT = 1_000
-    SendOutcome = Struct.new(:message_id, :error, keyword_init: true)
+    SendOutcome = Struct.new(:message, :error, keyword_init: true) do
+      def message_id = message&.id
+    end
 
     class_attribute :td
     class_attribute :message_handler, :message_sender, :file_manager, :message_send_outcomes, :status_jobs
@@ -22,19 +23,19 @@ module Bot
     self.message_handler = TD::MessageHandler.new(td)
     message_handler.singleton_class.prepend(::TDBot::MessageTopic)
     message_handler.singleton_class.prepend(::TDBot::MessageAttachments)
-    self.message_sender  = TD::MessageSender.new(td)
+    self.message_sender  = ::TDBot::MessageSender.new(td)
     self.file_manager    = TD::FileManager.new(td)
     self.message_send_outcomes = Concurrent::Map.new
     self.status_jobs = Concurrent::Map.new
-    record_send_outcome = lambda do |message_id, outcome|
+    record_send_outcome = lambda do |update, outcome|
       message_send_outcomes.delete(message_send_outcomes.keys.first) if message_send_outcomes.size >= SEND_OUTCOME_LIMIT
-      message_send_outcomes[message_id] = outcome
+      message_send_outcomes[[update.message.chat_id, update.old_message_id]] = outcome
     end
     td.on TD::Types::Update::MessageSendSucceeded do |update|
-      record_send_outcome.call(update.old_message_id, SendOutcome.new(message_id: update.message.id))
+      record_send_outcome.call(update, SendOutcome.new(message: update.message))
     end
     td.on TD::Types::Update::MessageSendFailed do |update|
-      record_send_outcome.call(update.old_message_id, SendOutcome.new(error: TD::Error.new(update.error)))
+      record_send_outcome.call(update, SendOutcome.new(error: TD::Error.new(update.error)))
     end
     td.setup_authentication_handlers
 
@@ -110,16 +111,16 @@ module Bot
         reply_to = incoming_message_id(msg, :id, :message_id)
         dlog "[TD_SEND_MESSAGE] reply_to=#{reply_to} msg.class=#{msg.class}"
         if t.in? %w[message text]
-          result = sent_id(message_sender.send_text(
+          result = message_sender.send_text(
             msg.chat.id,
             text,
             parse_mode:   parse_mode,
             reply_to:     reply_to,
             reply_markup: job_reply_markup(cancel_job),
-          ))
+          )
+          result = sent_id(result, chat_id: msg.chat.id)
         else
-          result = message_sender.public_send("send_#{media_type}", msg.chat.id, text, reply_to: reply_to, **params)
-          result = wait_for_media_send(result, timeout: params[:timeout].to_i.nonzero? || MEDIA_SEND_TIMEOUT)
+          result = send_media(msg.chat.id, media_type, text, reply_to: reply_to, **params)
         end
         finalize_sent_message(msg, SymMash.new(result), delete: delete, delete_both: delete_both)
       end
@@ -132,21 +133,23 @@ module Bot
     # The reply targets the final message id, while the status was tracked under the id returned on send.
     def reply_job_id(msg)
       reply_id = msg.reply_to_message_id
-      status_jobs.each_pair.find { |(chat_id, id), _| chat_id == msg.chat.id && [id, message_send_outcomes[id]&.message_id].include?(reply_id) }&.last
+      status_jobs.each_pair.find do |(chat_id, id), _|
+        chat_id == msg.chat.id && [id, message_send_outcomes[[chat_id, id]]&.message_id].include?(reply_id)
+      end&.last
     end
 
     def album_caption(msg, text, parse_mode) = media_caption(msg, text, parse_mode)
 
     def send_album_batch(msg, batch, parse_mode)
-      result = with_rate_limit('send_album') do
-        throttle!(msg.chat.id)
-        message_sender.send_media_album(msg.chat.id, batch.uploads, caption: batch.caption, parse_mode: parse_mode, timeout: 1_800)
+      chat_id  = msg.chat.id
+      messages = with_rate_limit('send_album') do
+        throttle!(chat_id)
+        message_sender.with_upload_files do |sender|
+          queued = queue_album(sender, chat_id, batch, parse_mode) or next
+          finish_media_messages(chat_id, queued)
+        end
       end
-      result ? Array(result.try(:messages) || result) : send_album_items(msg, batch, parse_mode)
-    rescue TD::Error => e
-      raise unless e.message.to_s.include?('InputFile is not specified')
-
-      send_album_items(msg, batch, parse_mode)
+      messages || send_album_items(msg, batch, parse_mode)
     end
 
     def media_caption(msg, text, parse_mode)
@@ -157,14 +160,11 @@ module Bot
       batch.items.map do |up, caption|
         with_rate_limit('send_album_item') do
           throttle!(msg.chat.id)
-          case Utils::MimeTypes.telegram_type(up)
-          when :video
-            message_sender.send_video(msg.chat.id, caption, video: up.fn_out, reply_to: nil)
-          when :photo
-            message_sender.send_photo(msg.chat.id, caption, photo: up.fn_out, parse_mode: parse_mode, reply_to: nil, timeout: 1_800)
-          else
-            message_sender.send_document(msg.chat.id, caption, document: up.fn_out, reply_to: nil)
-          end
+          type = Utils::MimeTypes.telegram_type(up)
+          type = :document unless type.in?(%i[video photo])
+          params = { type => up.fn_out, reply_to: nil }
+          params.merge!(parse_mode: parse_mode, timeout: MEDIA_SEND_TIMEOUT) if type == :photo
+          send_media(msg.chat.id, type, caption, **params)
         end
       end
     end
@@ -223,6 +223,20 @@ module Bot
 
     private
 
+    def send_media(chat_id, type, text, **params)
+      message_sender.with_upload_files do |sender|
+        result = sender.public_send("send_#{type}", chat_id, text, **params)
+        wait_for_media_send(result, chat_id: chat_id, timeout: params[:timeout].to_i.nonzero? || MEDIA_SEND_TIMEOUT)
+      end
+    end
+
+    def queue_album(sender, chat_id, batch, parse_mode)
+      result = sender.send_media_album(chat_id, batch.uploads, caption: batch.caption, parse_mode: parse_mode, timeout: MEDIA_SEND_TIMEOUT)
+      Array(result.try(:messages) || result) if result
+    rescue TD::Error => e
+      raise unless e.message.to_s.include?('InputFile is not specified')
+    end
+
     def setup_callback_handler(handler)
       td.on TD::Types::Update::NewCallbackQuery do |query|
         next unless query.payload.is_a?(TD::Types::CallbackQueryPayload::Data)
@@ -249,32 +263,66 @@ module Bot
     # The id a sent text gets once Telegram has it: the one it is sent under is known only to this process, so a status edited by
     # a worker that outlives a restart of the bot would never be found, nor a status edited once Telegram has the message (many books
     # posting to one group wait over a minute for it). The sent id stays only when it takes longer than TEXT_SEND_TIMEOUT.
-    def sent_id(result)
+    def sent_id(result, chat_id:)
       id = result[:message_id].to_i
       return result unless id.positive?
 
       deadline = Time.now + TEXT_SEND_TIMEOUT
-      sleep 0.1 until (outcome = self.class.message_send_outcomes[id]) || Time.now >= deadline
+      sleep 0.1 until (outcome = self.class.message_send_outcomes[[chat_id, id]]) || Time.now >= deadline
       outcome&.message_id ? result.merge(message_id: outcome.message_id) : result
     end
 
-    def wait_for_media_send(result, timeout:)
-      response   = SymMash.new(result)
-      message_id = response.message_id.to_i
-      raise 'TDLib failed to queue media message' unless message_id.positive?
+    def wait_for_media_send(result, chat_id:, timeout:)
+      response = SymMash.new(result)
+      response.message_id = wait_for_media_sends(chat_id, [response.message_id.to_i], timeout: timeout).first.id
+      response
+    end
 
-      deadline = Time.now + timeout
-      loop do
-        if (outcome = self.class.message_send_outcomes.delete(message_id))
-          raise outcome.error if outcome.error
+    def finish_media_messages(chat_id, messages)
+      ids = messages.filter_map do |message|
+        message.id if message.sending_state.is_a?(TD::Types::MessageSendingState::Pending)
+      end
+      sent = ids.zip(wait_for_media_sends(chat_id, ids, timeout: MEDIA_SEND_TIMEOUT)).to_h
+      messages.map do |message|
+        state = message.sending_state
+        raise TD::Error.new(state.error) if state.is_a?(TD::Types::MessageSendingState::Failed)
 
-          response.message_id = outcome.message_id
-          return response
-        end
+        sent.fetch(message.id, message)
+      end
+    end
 
-        raise "timed out waiting for media message #{message_id}" if Time.now >= deadline
+    def wait_for_media_sends(chat_id, message_ids, timeout:)
+      raise 'TDLib failed to queue media message' unless message_ids.all?(&:positive?)
+
+      pending  = message_ids.dup
+      outcomes = {}
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      until pending.empty?
+        pending.delete_if { |id| outcomes[id] = self.class.message_send_outcomes.delete([chat_id, id]) }
+        break if pending.empty?
+
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise "timed out waiting for media messages #{pending.join(', ')}" if now >= deadline
+
         sleep 0.1
       end
+      error = outcomes.values.find(&:error)&.error
+      raise error if error
+
+      message_ids.map { |id| outcomes.fetch(id).message }
+    ensure
+      revoke_pending_media(chat_id, pending) if pending.present?
+    end
+
+    def revoke_pending_media(chat_id, ids)
+      pending = ids.reject { |id| self.class.message_send_outcomes.delete([chat_id, id]) }
+      return if pending.empty?
+
+      return if td.delete_messages(chat_id: chat_id, message_ids: pending, revoke: true).value!(30)
+
+      warn 'TDLib did not acknowledge pending media cancellation'
+    rescue StandardError => e
+      warn "TDLib failed to cancel pending media sends: #{e.message}"
     end
   end
 end

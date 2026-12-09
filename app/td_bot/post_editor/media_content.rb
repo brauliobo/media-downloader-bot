@@ -4,10 +4,10 @@ module TDBot
     module MediaContent
       private
 
-      def generated_message_content(media_type, text, parse_mode, params)
-        caption    = td_payload(message_sender.send(:parse_markdown_text, text.to_s, parse_mode))
-        input_file = generated_input_file(media_type, params)
-        thumbnail  = generated_thumbnail(params)
+      def generated_message_content(media_type, text, parse_mode, params, sender)
+        caption    = td_payload(sender.send(:parse_markdown_text, text.to_s, parse_mode))
+        input_file = generated_input_file(media_type, params, sender.file_manager)
+        thumbnail  = generated_thumbnail(params, sender.file_manager)
 
         case media_type
         when 'audio'    then audio_message_content(input_file, thumbnail, caption, params)
@@ -67,11 +67,11 @@ module TDBot
         }
       end
 
-      def generated_input_file(media_type, params)
+      def generated_input_file(media_type, params, files)
         return { '@type' => 'inputFileRemote', 'id' => params[:remote_id].to_s } if params[:remote_id].present?
 
         path = generated_file_path(media_type, params)
-        path = message_sender.file_manager.copy_to_safe_location(path) unless params[:copy] == false
+        path = files.copy_to_safe_location(path) unless params[:copy] == false
         { '@type' => 'inputFileLocal', 'path' => path }
       end
 
@@ -83,11 +83,11 @@ module TDBot
         path.to_s
       end
 
-      def generated_thumbnail(params)
+      def generated_thumbnail(params, files)
         path = thumbnail_path(params)
         return unless path && File.exist?(path.to_s)
 
-        safe_path = message_sender.file_manager.copy_to_safe_location(path.to_s)
+        safe_path = files.copy_to_safe_location(path.to_s)
         {
           '@type'     => 'inputThumbnail',
           'thumbnail' => { '@type' => 'inputFileLocal', 'path' => safe_path },

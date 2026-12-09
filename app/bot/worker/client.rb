@@ -24,11 +24,12 @@ module Bot
       end
 
       def send_album(msg, text, uploads:, parse_mode: 'MarkdownV2', delete: nil, delete_both: nil, **params)
-        AlbumProxy.stage(uploads) do |staged|
-          messages = call(:send_album, result: :messages, msg: msg, text: text, uploads: staged, parse_mode: parse_mode,
-                                       delete: delete, delete_both: delete_both, **params)
-          Array(messages).map { |message| SymMash.new(message) }
+        payload = Array(uploads).map do |upload|
+          { fn_out: upload.fn_out.to_s, mime: upload.mime.to_s, type: ({ name: upload.type.name } if upload.type&.name) }.compact
         end
+        messages = call(:send_album, result: :messages, msg: msg, text: text, uploads: payload, parse_mode: parse_mode,
+                                     delete: delete, delete_both: delete_both, **params)
+        Array(messages).map { |message| SymMash.new(message) }
       end
 
       def edit_message(msg, id, text: nil, type: 'text', parse_mode: 'MarkdownV2', **params)

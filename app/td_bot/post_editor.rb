@@ -14,36 +14,26 @@ module TDBot
       media_type = (type || params[:type]).to_s
       return edit_generated_text(chat_id, message_id, text, parse_mode) if media_type.in?(%w[message text])
 
-      content = generated_message_content(media_type, text, parse_mode, params)
       bot.with_rate_limit('edit_generated_message') do
         bot.send(:throttle!, chat_id)
-        result = td.edit_message_media(
-          chat_id:               chat_id,
-          message_id:            message_id,
-          reply_markup:          nil,
-          input_message_content: content
-        ).value!
-        dlog "[TD_EDIT_GENERATED] chat=#{chat_id} id=#{message_id} type=#{media_type} result=#{result&.class}"
-        message   = wait_uploaded_message(chat_id, result&.id || message_id)
-        remote_id = message_remote_file_id(message)
-        raise "edited #{media_type} has no remote file id" if remote_id.to_s.empty?
-
-        {message_id: message.id, remote_id: remote_id}
+        with_generated_media(media_type, text, parse_mode, params) do |content|
+          td.edit_message_media(
+            chat_id:               chat_id,
+            message_id:            message_id,
+            reply_markup:          nil,
+            input_message_content: content
+          ).value!
+        end
       end
     end
 
     def upload_generated_media(chat_id:, text: nil, type:, parse_mode: 'MarkdownV2', **params)
-      media_type = type.to_s
       forum_topic_id = params.delete(:forum_topic_id).to_i
-      content    = generated_message_content(media_type, text, parse_mode, params)
       bot.send(:throttle!, chat_id)
-      sent       = send_message_content(chat_id, forum_topic_id, content)
-
-      message   = wait_uploaded_message(chat_id, sent.id)
-      remote_id = message_remote_file_id(message)
-      raise "uploaded #{media_type} has no remote file id" if remote_id.to_s.empty?
-
-      { message_id: message.id, remote_id: remote_id }
+      with_generated_media(type.to_s, text, parse_mode, params) do |content|
+        sent = send_message_content(chat_id, forum_topic_id, content)
+        wait_uploaded_message(chat_id, sent)
+      end
     end
 
     def ensure_forum_topic(chat_id:, name:)
@@ -98,6 +88,15 @@ module TDBot
 
     def message_sender
       bot.message_sender
+    end
+
+    def with_generated_media(media_type, text, parse_mode, params)
+      message_sender.with_upload_files do |sender|
+        message   = yield generated_message_content(media_type, text, parse_mode, params, sender)
+        remote_id = message_remote_file_id(message).presence or raise "generated #{media_type} has no remote file id"
+
+        { message_id: message.id, remote_id: remote_id }
+      end
     end
 
     def edit_generated_text(chat_id, message_id, text, parse_mode)
