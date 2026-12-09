@@ -173,7 +173,7 @@ RSpec.describe Manager, '#enqueue_message' do
       end
       runner
     end
-    expect(Worker).to receive(:new).with(msg, service: bot, job_id: kind_of(String)).and_return(worker)
+    expect(Worker).to receive(:new).with(msg, service: bot, job_id: kind_of(String), resumable: false).and_return(worker)
 
     manager.enqueue_message(msg)
 

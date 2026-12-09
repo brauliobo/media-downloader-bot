@@ -21,16 +21,22 @@ class JobPool
     @jobs = jobs.to_i
   end
 
-  def each(items, priority: nil, reraise: false, wait: true, &block)
-    errors = Queue.new
-    pool   = Concurrent::FixedThreadPool.new(jobs)
+  def each(items, priority: nil, reraise: false, wait: true, on_interrupt: nil, &block)
+    errors    = Queue.new
+    pool      = Concurrent::FixedThreadPool.new(jobs)
+    cancelled = false
+    restart   = nil
     items.each do |item|
       pool.post do
+        next if cancelled
+
         Bot::JobRestarted.check! # a stop is waited for by the tasks under way, the rest are left for the next run
         Thread.current.priority = priority if priority
         block.call(item)
-      rescue Bot::JobRestarted
-        nil # raised below, in the caller of the pool: a thread of the pool ending on it would be lost
+      rescue Bot::JobRestarted => interruption
+        restart ||= interruption
+        cancelled = true
+        on_interrupt&.call
       rescue => error
         if reraise
           errors << error
@@ -42,10 +48,18 @@ class JobPool
     pool.shutdown
     if wait
       pool.wait_for_termination
+      raise restart if restart
       Bot::JobRestarted.check!
       raise errors.pop unless errors.empty?
     end
     self
+  ensure
+    if wait && pool && !pool.shutdown?
+      cancelled = true
+      on_interrupt&.call
+      pool.shutdown
+      pool.wait_for_termination
+    end
   end
 
   def ordered_map(items, priority: nil, &block)

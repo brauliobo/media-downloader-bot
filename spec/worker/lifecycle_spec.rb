@@ -37,17 +37,25 @@ RSpec.describe Worker, 'lifecycle' do
   after { FileUtils.remove_entry dir }
 
   describe 'the working directory' do
-    before { allow(Process).to receive(:spawn).and_return(1) }
+    it 'removes all files before returning' do
+      path = worker.workdir do |work_dir|
+        File.write(File.join(work_dir, 'output.bin'), 'data')
+        work_dir
+      end
 
-    before { allow(Process).to receive(:detach) }
+      expect(path).to eq(File.join(dir, 'job-job-id'))
+      expect(Dir.children(dir)).to be_empty
+    end
 
-    it 'is made under the temporary root and removed later, detached from this process' do
-      path = nil
-      worker.workdir { |work_dir| path = work_dir }
+    it 'removes all files if processing fails' do
+      expect do
+        worker.workdir do |path|
+          File.write(File.join(path, 'partial'), 'data')
+          raise IOError, 'failed'
+        end
+      end.to raise_error(IOError, 'failed')
 
-      expect(path).to start_with dir
-      expect(Process).to have_received(:spawn).with('sh', '-c', "sleep 30 && rm -rf #{path.shellescape}", out: File::NULL, err: File::NULL)
-      expect(Process).to have_received(:detach).with(1)
+      expect(Dir.children(dir)).to be_empty
     end
 
     it 'is named after the job, so the job finds its files again when it is taken after a stop' do
@@ -55,10 +63,18 @@ RSpec.describe Worker, 'lifecycle' do
       expect { worker.workdir { |work_dir| File.write(File.join(path = work_dir, 'page-1.wav'), 'audio'); raise Bot::JobRestarted } }.to raise_error(Bot::JobRestarted)
 
       expect(path).to eq File.join(dir, 'job-job-id')
-      expect(Process).not_to have_received(:spawn)
       described_class.new(msg, service: service, job_id: 'job-id', tmpdir: dir, workdir_path: nil, skip_cleanup: nil).workdir do |work_dir|
         expect(File.read(File.join(work_dir, 'page-1.wav'))).to eq 'audio'
       end
+      expect(Dir.children(dir)).to be_empty
+    end
+
+    it 'removes a restarted anonymous workspace that no job can resume' do
+      anonymous = described_class.new(msg, service: service, tmpdir: dir, workdir_path: nil, skip_cleanup: nil)
+
+      expect { anonymous.workdir { raise Bot::JobRestarted } }.to raise_error(Bot::JobRestarted)
+
+      expect(Dir.children(dir)).to be_empty
     end
 
     it 'gives the inputs of a job a directory of a fixed name, unless the work dir was chosen' do
@@ -69,13 +85,26 @@ RSpec.describe Worker, 'lifecycle' do
       chosen.workdir { |work_dir| expect(chosen.send(:input_dir, work_dir)).not_to eq File.join(work_dir, 'input') }
     end
 
-    it 'is pruned, once nobody has taken the job for long' do
-      old, recent = %w[job-old job-recent].map { |name| FileUtils.mkdir_p(File.join(dir, name)).first }
-      File.utime(Time.now - 3.days, Time.now - 3.days, old)
+    it 'prunes orphaned workdirs and keeps running, queued and unrelated paths' do
+      jobs    = Bot::Jobs.new(queue: 'workdir-spec')
+      running = jobs.submit(msg)[:id]
+      jobs.dequeue(worker: 'workdir-spec')
+      queued  = jobs.submit(msg)[:id]
+      orphan  = 'job-aaaaaaaaaaaaaaaa'
+      keep    = ["job-#{running}", "job-#{queued}", 'job-unrelated']
+      (keep + [orphan]).each { |name| Dir.mkdir(File.join(dir, name)) }
+      file = 'job-bbbbbbbbbbbbbbbb'
+      link = 'job-cccccccccccccccc'
+      File.write(File.join(dir, file), 'file')
+      File.symlink(File.join(dir, keep.last), File.join(dir, link))
+      old = Time.now - 8.days
+      keep.each { |name| File.utime(old, old, File.join(dir, name)) }
 
-      described_class.prune_workdirs(older_than: 2.days, root: dir)
+      described_class.prune_workdirs(root: dir)
 
-      expect([File.exist?(old), File.exist?(recent)]).to eq [false, true]
+      expect(Dir.children(dir)).to match_array(keep + [file, link])
+    ensure
+      [running, queued].compact.each { |id| jobs.finish(id) }
     end
 
     it 'is removed right away when the job is cancelled' do
@@ -83,7 +112,6 @@ RSpec.describe Worker, 'lifecycle' do
 
       expect { worker.workdir { |work_dir| path = work_dir; raise Bot::JobCancelled } }.to raise_error(Bot::JobCancelled)
       expect(File.exist?(path)).to be false
-      expect(Process).not_to have_received(:spawn)
     end
 
     it 'is kept when cleanup is skipped' do
@@ -92,7 +120,6 @@ RSpec.describe Worker, 'lifecycle' do
       worker.workdir { |work_dir| path = work_dir }
 
       expect(File.exist?(path)).to be true
-      expect(Process).not_to have_received(:spawn)
     end
   end
 
@@ -169,15 +196,15 @@ RSpec.describe Worker, 'lifecycle' do
       allow(processor).to receive(:stl=)
       input.processor = processor
       worker.send(:init_status)
-      queue = [0]
-      worker.process_input(input, pos: 0, total: 1, ordered: false, up_queue: queue, uploader: uploader)
-      queue
+      order = Worker::UploadOrder.new(1)
+      worker.process_input(input, pos: 0, total: 1, order: order, uploader: uploader)
+      order.wait(0)
     end
 
     it 'shows the message meant for the user and moves on' do
       error = Class.new(StandardError) { def user_message = 'Video unavailable' }.new('internal')
 
-      expect(process_failing(error)).to be_empty
+      expect(process_failing(error)).to be(false)
       expect(service.errors).to eq [error]
       expect(service.edited.map { |_, params| params[:text] }.join).to include('Video unavailable')
     end
@@ -185,7 +212,7 @@ RSpec.describe Worker, 'lifecycle' do
     it 'shows a generic processing error otherwise' do
       error = IOError.new('closed stream')
 
-      expect(process_failing(error)).to be_empty
+      expect(process_failing(error)).to be(false)
       expect(service.errors).to eq [error]
       expect(service.edited.map { |_, params| params[:text] }.join).to include('Processing error')
     end

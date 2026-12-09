@@ -30,7 +30,7 @@ module Enumerable
     Thread.current[PEACH_THREADS] = previous
   end
 
-  def peach method = :each, threads: nil, priority: nil, reraise: false, wait: true, &block
+  def peach method = :each, threads: nil, priority: nil, reraise: false, wait: true, on_interrupt: nil, &block
     block   ||= -> *args {}
     context = Enumerable.peach_threads(threads)
     threads = context
@@ -43,17 +43,17 @@ module Enumerable
     ret = send method do |*args|
       arguments << args
     end
-    JobPool.new(jobs: threads).each(arguments, priority: priority, reraise: reraise, wait: wait) do |args|
+    JobPool.new(jobs: threads).each(arguments, priority: priority, reraise: reraise, wait: wait, on_interrupt: on_interrupt) do |args|
       Enumerable.with_peach_threads(context) { block.call(*args) }
     end
 
     ret
   end
 
-  def api_peach method = :each, threads: nil, priority: nil, &block
+  def api_peach method = :each, threads: nil, priority: nil, on_interrupt: nil, &block
     context = Enumerable.thread_count(threads, Thread.current[PEACH_THREADS], default: ENV['API_THREADS'] || 3)
     Enumerable.with_peach_threads(context) do
-      peach(method, threads: context, priority: priority, &block)
+      peach(method, threads: context, priority: priority, on_interrupt: on_interrupt, &block)
     end
   end
 

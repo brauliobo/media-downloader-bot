@@ -65,6 +65,7 @@ a job that reaches no checkpoint in `WORKER_STOP_GRACE` (45 s) has the stop thro
 the files are safe to resume from: whatever resume takes for done is written aside and moved into place (`Utils::Atomic`: the sentence
 wavs, the pauses, the paragraph and page wavs, the cached texts), and a resumed run clears what the stopped one left half written
 (`Utils::Tmp.resumable`). A stop costs the job no attempt.
+When a threaded job is cancelled, its in-flight pool tasks finish before the work directory is removed.
 
 Each worker converts one book and then ends with status 75 (`Daemon::EXIT_STATUS`, not restarted by the unit): Ruby keeps the heap a
 book grew, so a fresh process takes every book, and none runs while nothing waits. The scaler starts the next one. Reloading all of
@@ -72,7 +73,7 @@ them therefore loses no capacity: idle ones end at once, busy ones after their b
 code while jobs wait. A job handed back or lost is resumed, not restarted:
 
 - it works in `TMPDIR/job-<job id>`, the same path whoever takes it, kept when it is stopped (removed after success, error or cancel;
-  `Worker.prune_workdirs` clears the ones nobody took for 7 days);
+  the bot and workers clear orphaned work directories once their job rows are gone);
 - the audiobook keeps its audio in a directory named by a hash of the text and the voice and skips the pages already read (the voice
   reference is kept too, so the narrator does not change); the OCR text of each page is kept by a hash of the page image.
   A sentence is kept as Opus (`SENTENCE_OPUS_BITRATE`, 64 kbit/s, about a fifth of the wav) once its batch is read, at the speed asked;

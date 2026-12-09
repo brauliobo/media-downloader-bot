@@ -139,7 +139,6 @@ RSpec.describe Worker, 'job status controls' do
     Dir.mktmpdir do |tmpdir|
       worker   = described_class.new(msg, service: service, tmpdir: tmpdir, workdir_path: nil)
       work_dir = nil
-      allow(worker).to receive(:cleanup_workdir)
 
       expect do
         worker.workdir do |dir|
@@ -150,7 +149,6 @@ RSpec.describe Worker, 'job status controls' do
       end.to raise_error(Bot::JobCancelled)
 
       expect(Dir.exist?(work_dir)).to be(false)
-      expect(worker).not_to have_received(:cleanup_workdir)
     end
   end
 end

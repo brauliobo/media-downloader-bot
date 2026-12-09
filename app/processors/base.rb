@@ -51,8 +51,6 @@ module Processors
     # An input that is already local has nothing to fetch; a URL processor overrides this.
     def download_one(input, pos: nil) = nil
 
-    def cleanup = FileUtils.rm_rf(tmp)
-
     # Backwards-compatible option parser used by CLI wrappers (e.g. bin/zip, mediazip).
     # Supports:
     # - flags: "audio" => opts.audio = 1

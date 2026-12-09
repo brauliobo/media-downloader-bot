@@ -20,6 +20,30 @@ RSpec.describe Manager do
     expect(error.cause).to be_nil
   end
 
+  it 'cleans an inline job workspace when a restart finishes the job' do
+    original = ENV['WITH_WORKER']
+    ENV['WITH_WORKER'] = '1'
+    manager = described_class.new
+    manager.mock_start
+
+    Dir.mktmpdir do |root|
+      allow(Worker).to receive(:tmpdir).and_return(root)
+      allow_any_instance_of(Worker).to receive(:run) do |worker|
+        worker.workdir do |workspace|
+          File.write(File.join(workspace, 'output'), 'data')
+          raise Bot::JobRestarted
+        end
+      end
+
+      job = manager.enqueue_message(SymMash.new(from: {id: 123}, chat: {id: 456}, text: 'book'))
+
+      expect(manager.jobs.active?(job[:id])).to be(false)
+      expect(Dir.children(root)).to be_empty
+    end
+  ensure
+    ENV['WITH_WORKER'] = original
+  end
+
   describe '#message_checksum' do
     let(:manager) { described_class.new.tap { |manager| allow(manager).to receive(:bot).and_return(bot) } }
     let(:bot)     { double }

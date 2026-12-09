@@ -3,7 +3,6 @@ class Worker
   include StatusMessage
 
   ALBUM_CAPTION_SEPARATOR = "\n\n".freeze
-  WORKDIR_TTL = 7.days
   RATE_LIMIT_TRIES = Integer(ENV.fetch('UPLOAD_RATE_LIMIT_TRIES', 5))
   RATE_LIMIT_PAUSE = 5
 
@@ -12,13 +11,15 @@ class Worker
 
   attr_reader :msg, :st, :dir, :opts, :session, :job_id, :service, :tmpdir, :workdir_path, :skip_cleanup
 
-  def initialize(msg, service: self.class.service, job_id: nil, tmpdir: self.class.tmpdir, workdir_path: self.class.workdir_path, skip_cleanup: self.class.skip_cleanup)
+  def initialize(msg, service: self.class.service, job_id: nil, tmpdir: self.class.tmpdir,
+                 workdir_path: self.class.workdir_path, skip_cleanup: self.class.skip_cleanup, resumable: !job_id.nil?)
     @msg          = msg
     @service      = service
     @job_id       = job_id
     @tmpdir       = tmpdir
     @workdir_path = workdir_path
     @skip_cleanup = skip_cleanup
+    @resumable    = resumable
     load_session
   end
 
@@ -72,17 +73,15 @@ class Worker
 
     order_inputs!(inputs)
 
-    ordered  = opts[:sort] || opts[:number] || opts[:ordered] || opts[:reverse]
-    up_queue = inputs.size.times.to_a
+    order    = UploadOrder.new(inputs.size) if opts[:sort] || opts[:number] || opts[:ordered] || opts[:reverse]
     uploader = UploadCoordinator.new(self)
 
-    inputs.each.with_index.api_peach(threads: peach_threads) do |i, pos|
-      process_input(i, pos: pos, total: inputs.size, ordered: ordered, up_queue: up_queue, uploader: uploader)
+    inputs.each.with_index.api_peach(threads: peach_threads, on_interrupt: order&.method(:cancel)) do |i, pos|
+      process_input(i, pos: pos, total: inputs.size, order: order, uploader: uploader)
     end
 
     uploader.flush
 
-    inputs.map(&:processor).uniq.each(&:cleanup) unless skip_cleanup
     !@st.keep?
   end
 
@@ -99,7 +98,7 @@ class Worker
   end
 
   # The queue position is released in an ensure so a failed input never holds up the ones behind it.
-  def process_input(i, pos:, total:, ordered:, up_queue:, uploader:)
+  def process_input(i, pos:, total:, order:, uploader:)
     output_pos = total > 1 ? pos + 1 : nil
     @st.add 'downloading', prefix: i.info.title do |stline|
       i.p = p = i.processor
@@ -111,8 +110,10 @@ class Worker
       p.handle_input i, pos: output_pos
       next if stline.error?
 
-      stline.update 'queued to upload' if ordered
-      sleep 0.1 while up_queue.first != pos if ordered
+      if order
+        stline.update 'queued to upload'
+        next unless order.wait(pos)
+      end
       t = i.type&.name || i.type
       stline.update "uploading #{t}"
       uploader.upload_or_queue i, pos
@@ -125,7 +126,7 @@ class Worker
       end
       report_error(msg, e)
     ensure
-      up_queue.delete pos
+      order&.release(pos)
     end
   end
 
@@ -205,21 +206,16 @@ class Worker
 
   # Where a job keeps its files, and clearing them afterwards. A job has a directory of its own name, so one that was stopped
   # (see Bot::JobRestarted) or lost with its worker continues in it when it is taken again.
-  def workdir &block
-    cancelled = restarted = false
+  def workdir
     path = workdir_path || job_dir
     @kept_files = File.directory?(path)
-    @dir = FileUtils.mkdir_p(path, mode: 0o700).first
-    yield @dir
-  rescue Bot::JobCancelled
-    cancelled = true
-    FileUtils.rm_rf(@dir) unless skip_cleanup
-    raise
+    @dir = dir = FileUtils.mkdir_p(path, mode: 0o700).first
+    yield dir
   rescue Bot::JobRestarted
-    restarted = true
+    restarted = @resumable
     raise
   ensure
-    cleanup_workdir(@dir) unless skip_cleanup || cancelled || restarted
+    FileUtils.remove_entry(dir) if dir && !skip_cleanup && !restarted
   end
 
   def job_dir = job_id ? File.join(tmpdir, "job-#{job_id}") : Utils::Tmp.dir('mdb-', tmpdir)
@@ -227,16 +223,18 @@ class Worker
   # Where the inputs of the job work: a directory of a fixed name inside the job's own, so a resumed job finds what it left.
   def input_dir(work_dir) = workdir_path ? Utils::Tmp.dir('input-', work_dir) : FileUtils.mkdir_p(File.join(work_dir, 'input')).first
 
-  # The directories of jobs that were never taken again after their worker died.
-  def self.prune_workdirs(older_than: WORKDIR_TTL, root: tmpdir)
-    Dir.glob(File.join(root, 'job-*')).select { |dir| File.mtime(dir) < older_than.ago }.each { |dir| FileUtils.rm_rf(dir) }
-  end
+  def self.prune_workdirs(root: tmpdir)
+    paths = Dir.glob('job-*', base: root).grep(/\Ajob-[A-Za-z0-9_-]{16}\z/).to_h { |name| [name.delete_prefix('job-'), name] }
+    return if paths.empty?
 
-  def cleanup_workdir(dir)
-    return unless dir && Dir.exist?(dir)
-    # Detached subprocess survives parent fork exit; delay lets uploaders release file handles
-    pid = Process.spawn('sh', '-c', "sleep 30 && rm -rf #{dir.shellescape}", out: File::NULL, err: File::NULL)
-    Process.detach pid
+    active = BotJob.where(id: paths.keys).select_map(:id)
+    (paths.keys - active).each do |id|
+      path = File.join(root, paths.fetch(id))
+      stat = File.lstat(path)
+      FileUtils.remove_entry(path) if stat.directory? && stat.uid == Process.euid
+    rescue Errno::ENOENT
+      next
+    end
   end
 
   def cleanup_input(input)

@@ -77,6 +77,21 @@ RSpec.describe Worker::Daemon do
     expect(seen).to be_empty
   end
 
+  it 'removes the workspace of a job that exhausted its attempts even if no job was taken' do
+    id = submit(1)[:id]
+    BotJob.with_pk!(id).update(attempts: BotJob::MAX_ATTEMPTS)
+    Dir.mktmpdir do |root|
+      allow(Worker).to receive(:tmpdir).and_return(root)
+      allow(Worker).to receive(:prune_workdirs).and_call_original
+      Dir.mkdir(File.join(root, "job-#{id}"))
+
+      described_class.new(service: service, idle_exit: 0).run
+
+      expect(jobs.active?(id)).to be(false)
+      expect(Dir.children(root)).to be_empty
+    end
+  end
+
   it 'leaves the queues of the other bots alone' do
     Bot::Jobs.new(queue: 'other').submit(SymMash.new(from: { id: 1 }, chat: { id: 1 }, message_id: 1, text: 'other'))
     thread = run_daemon

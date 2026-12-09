@@ -10,6 +10,19 @@ RSpec.describe Bot::JobRunner do
 
   after { Bot::JobRestarted.reset! }
 
+  it 'delivers cancellation once and waits for cleanup' do
+    thread = instance_double(Thread)
+    poll = described_class::CANCEL_POLL_INTERVAL
+    job = described_class.new(cancelled: ->(_) { true }, interrupted: ->(_) {}, finished: ->(_) {})
+    allow(thread).to receive(:join).with(poll).and_return(nil, nil, thread)
+    allow(thread).to receive(:join).with(no_args).and_return(thread)
+    allow(thread).to receive(:raise).with(Bot::JobCancelled)
+
+    job.send(:monitor_thread, thread, 1)
+
+    expect(thread).to have_received(:raise).with(Bot::JobCancelled).once
+  end
+
   it 'asks the job to stop and waits for its checkpoint, without throwing the stop into it' do
     stub_const("#{described_class}::STOP_GRACE", 30)
     thrown = :no

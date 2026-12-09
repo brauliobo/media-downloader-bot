@@ -45,6 +45,7 @@ EOS
 
   def start
     @jobs.drop_inline!
+    Worker.prune_workdirs
     start_td_bot if ENV['TD_BOT']
     start_tg_bot if ENV['TG_BOT']
     @relay.recover!
@@ -119,7 +120,7 @@ EOS
       Sequel::Model.db.disconnect if forked
       Process.setproctitle 'media-downloader-tgbot worker' if forked
       service = forked && bot_service_uri.present? ? Bot::Worker::Client.new(bot_service_uri) : bot
-      Worker.new(msg, service: service, job_id: job[:id]).process
+      Worker.new(msg, service: service, job_id: job[:id], resumable: false).process
     end
     job
   end

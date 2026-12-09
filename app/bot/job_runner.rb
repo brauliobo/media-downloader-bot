@@ -33,10 +33,13 @@ module Bot
 
     def monitor_thread(thread, job_id)
       until thread.join(CANCEL_POLL_INTERVAL)
-        case interruption(job_id)
-        when :restart then stop(thread)
-        when :cancel  then thread.raise(JobCancelled)
-        else thread.raise(JobCancelled) if cancelled?(job_id)
+        action = interruption(job_id)
+        if action == :restart
+          stop(thread)
+        elsif action == :cancel || cancelled?(job_id)
+          thread.raise(JobCancelled)
+          thread.join
+          break
         end
       end
     end
