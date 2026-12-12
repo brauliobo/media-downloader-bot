@@ -12,6 +12,8 @@ class ChatResolver
     { chat_id: chat[:id], topic_id: (topic_id(chat[:id], topic) if topic) }
   end
 
+  def chat_id(name) = chat(name).fetch(:id)
+
   private
 
   def chat(name)

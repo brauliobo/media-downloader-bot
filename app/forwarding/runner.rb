@@ -2,8 +2,6 @@ module Forwarding
   # Copies the messages of a source chat (or forum topic) into a target one, optionally replacing their caption and
   # leaving the source afterwards. Works with any bot that implements Bot::Base::CHAT_OPERATIONS.
   class Runner
-    PAGE = 100
-
     # source/target: {chat_id:, topic_id:}; progress receives the running counts.
     def initialize(bot, log: Log.new)
       @bot = bot
@@ -48,17 +46,7 @@ module Forwarding
     end
 
     def source_messages(source, filter)
-      found  = {}
-      cursor = 0
-      loop do
-        page = bot.chat_messages(chat_id: source[:chat_id], topic_id: source[:topic_id], filter: filter, from_message_id: cursor, limit: PAGE)
-        fresh = page.reject { |message| found.key?(message[:id]) }
-        break if fresh.empty?
-
-        fresh.each { |message| found[message[:id]] = message }
-        cursor = fresh.map { |message| message[:id] }.min
-      end
-      found.values.sort_by { |message| message[:id] }
+      Bot::ChatHistory.fetch(bot, chat_id: source[:chat_id], topic_id: source[:topic_id], filter: filter)
     end
   end
 end

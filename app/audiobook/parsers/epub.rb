@@ -25,13 +25,17 @@ module Audiobook
         end
       end
 
+      def self.read_book(path)
+        Utils::Archive.validate_zip!(path, **ARCHIVE_LIMITS)
+        EPUB::Parser.parse(path)
+      end
+
       def self.extract_data(epub_path, stl: nil, opts: nil, **_kwargs)
-        Utils::Archive.validate_zip!(epub_path, **ARCHIVE_LIMITS)
         lines  = []
         cursor = PageCursor.new(1, 1)
         spine_idx = 0
 
-        book = EPUB::Parser.parse(epub_path)
+        book = read_book(epub_path)
         book.each_page_on_spine do |spine_page|
           spine_idx += 1
           stl&.update "Analyzing document: spine item #{spine_idx}"

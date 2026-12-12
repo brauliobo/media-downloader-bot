@@ -1,5 +1,7 @@
 module Audiobook
   class EpubCover
+    def self.from_file(path) = from_book(Parsers::Epub.read_book(path))
+
     def self.from_book(book)
       image = book.cover_image || front_image(book)
       return unless image
