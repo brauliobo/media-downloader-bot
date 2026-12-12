@@ -132,7 +132,7 @@ module Bot
     # Buttons are unavailable on TD, so a "/stop" reply to a job's status message cancels only that job.
     # The reply targets the final message id, while the status was tracked under the id returned on send.
     def reply_job_id(msg)
-      reply_id = msg.reply_to_message_id
+      reply_id = msg.reply_to_message_id or return
       status_jobs.each_pair.find do |(chat_id, id), _|
         chat_id == msg.chat.id && [id, message_send_outcomes[[chat_id, id]]&.message_id].include?(reply_id)
       end&.last
@@ -171,7 +171,9 @@ module Bot
 
     def edit_message(msg, id, text: nil, type: 'text', parse_mode: 'MarkdownV2', force: false, cancel_job: nil, **params)
       reply_markup = job_reply_markup(cancel_job)
-      status_jobs.delete([msg.chat.id, id]) if cancel_job == false
+      key = [msg.chat.id, id]
+      status_jobs[key] = cancel_job if cancel_job
+      status_jobs.delete(key) if cancel_job == false
       throttle_edit(msg.chat.id, id, force: force) do
         with_rate_limit('edit_message') do
           message_sender.edit_message(msg.chat.id, id, text, parse_mode: parse_mode, reply_markup: reply_markup)

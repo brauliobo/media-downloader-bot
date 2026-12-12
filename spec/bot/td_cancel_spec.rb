@@ -46,6 +46,20 @@ else
       expect(bot.reply_job_id(SymMash.new(chat: {id: 123}))).to be_nil
     end
 
+    it 'does not target one job when /stop has no reply' do
+      allow(sender).to receive(:send_text).and_return(message_id: 789)
+      bot.send_message(msg, 'working', cancel_job: 'job-id')
+
+      expect(bot.reply_job_id(msg)).to be_nil
+    end
+
+    it 'targets the job that took over a queued status' do
+      allow(sender).to receive(:edit_message).and_return(true)
+      bot.edit_message(msg, 789, text: 'working', cancel_job: 'job-id')
+
+      expect(bot.reply_job_id(SymMash.new(chat: {id: 123}, reply_to_message_id: 789))).to eq('job-id')
+    end
+
     it 'forgets the status job once its controls are cleared' do
       allow(sender).to receive(:send_text).and_return(message_id: 789)
       allow(sender).to receive(:edit_message).and_return(true)
