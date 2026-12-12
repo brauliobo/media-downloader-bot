@@ -52,9 +52,10 @@ module Audiobook
         meta = book.metadata
         SymMash.new(
           page_count: page_count,
-          title: meta&.title.to_s.strip.presence,
-          author: Array(meta&.creators).map { |c| c.content.to_s.strip }.reject(&:empty?).join(', ').presence,
-          language: Array(meta&.languages).filter_map { |l| Language::Code.normalize(l.content) }.first
+          cover:      EpubCover.from_book(book),
+          title:      meta&.title.to_s.strip.presence,
+          author:     Array(meta&.creators).map { |c| c.content.to_s.strip }.reject(&:empty?).join(', ').presence,
+          language:   Array(meta&.languages).filter_map { |l| Language::Code.normalize(l.content) }.first
         )
       end
 

@@ -88,6 +88,50 @@ RSpec.describe Audiobook::Parsers::Epub do
     epub
   end
 
+  def epub_with_cover(dir, source)
+    body = source == :front_page ? '<img src="art.png"/>' : '<p>Chapter</p>'
+    path = build_markup_epub(dir, body)
+    opf  = File.join(dir, 'OEBPS/content.opf')
+    xml  = File.read(opf)
+    xml.sub!('</metadata>', '<meta name="cover" content="art"/></metadata>') if source == :metadata
+    properties = source == :manifest ? ' properties="cover-image"' : ''
+    xml.sub!('</manifest>', %(<item id="art" href="art.png" media-type="image/png"#{properties}/></manifest>))
+    File.write(opf, xml)
+    system('magick', '-size', '400x640', 'xc:navy', 'OEBPS/art.png', chdir: dir, exception: true)
+    system('zip', '-q', path, 'OEBPS/content.opf', 'OEBPS/art.png', chdir: dir, exception: true)
+    path
+  end
+
+  %i[metadata manifest front_page].each do |source|
+    it "renders the #{source} cover through the book thumbnail pipeline" do
+      Dir.mktmpdir do |dir|
+        data  = described_class.parse(epub_with_cover(dir, source))
+        book  = Audiobook::Book.new(pages: [], metadata: data.metadata, translate: false)
+        thumb = book.thumb(dir: dir, base: 'sample')
+        expect(thumb).to be_present
+        expect(Sh.run(['identify', '-format', '%m %wx%h', thumb]).first).to eq('JPEG 200x320')
+      end
+    end
+  end
+
+  it 'attaches an EPUB cover to the generated audio only' do
+    Dir.mktmpdir do |dir|
+      fake_tts
+      fake_llm(lang: 'en')
+
+      yaml, audio = Audiobook.generate_uploads(epub_with_cover(dir, :manifest), dir: dir, stl: nil)
+
+      expect(yaml.thumb).to be_nil
+      expect(File).to exist(audio.thumb)
+    end
+  end
+
+  it 'leaves a book without a cover alone' do
+    Dir.mktmpdir do |dir|
+      expect(described_class.parse(build_epub(dir)).metadata.cover).to be_nil
+    end
+  end
+
   it 'reads a paragraph once when an exporter wraps it in nested divs' do
     Dir.mktmpdir do |dir|
       markup = '<div class="fmtx1"><div class="calibre8"><div class="tx">Then we broke for lunch.</div></div></div>' \

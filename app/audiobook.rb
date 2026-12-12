@@ -31,7 +31,8 @@ module Audiobook
     title  = upload_title(result.book, base)
     result = relocate_translated_outputs(result, title) if result.book.is_a?(Book) && result.book.translated
     thumb  = result.book.thumb(dir: dir, base: base) if result.book.respond_to?(:thumb)
-    uploads = [document_upload(result.yaml, title, 'application/x-yaml', thumb: thumb)]
+    yaml_thumb = thumb unless SourceFormats.document_kind(file_name: source) == :epub
+    uploads = [document_upload(result.yaml, title, 'application/x-yaml', thumb: yaml_thumb)]
     unless opts.onlyyml
       uploads << document_upload(result.translation_pdf, title, 'application/pdf', thumb: thumb) if result.translation_pdf
       uploads << audio_upload(result, audio_format, title: title, thumb: thumb)
