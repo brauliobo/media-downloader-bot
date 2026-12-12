@@ -37,7 +37,7 @@ else
         'photo' => {'@type' => 'photo', 'has_stickers' => false, 'minithumbnail' => nil, 'sizes' => []},
       )
 
-      expect(wrapped.author).to eq('')
+      expect(wrapped.photo).to be_a(TD::Types::Photo)
     end
 
     it 'delegates album sending to tdlib-ruby message sender' do
