@@ -23,20 +23,17 @@ class JobPool
 
   def each(items, priority: nil, reraise: false, wait: true, on_interrupt: nil, &block)
     errors    = Queue.new
-    pool      = Concurrent::FixedThreadPool.new(jobs)
-    cancelled = false
+    pool      = Tasks.new(jobs)
     restart   = nil
     scope     = Utils::Tmp.scope
     items.each do |item|
       pool.post do
-        next if cancelled
-
         Bot::JobRestarted.check! # a stop is waited for by the tasks under way, the rest are left for the next run
         Thread.current.priority = priority if priority
         Utils::Tmp.within(scope) { block.call(item) }
       rescue Bot::JobRestarted => interruption
         restart ||= interruption
-        cancelled = true
+        pool.stop
         on_interrupt&.call
       rescue => error
         if reraise
@@ -54,9 +51,12 @@ class JobPool
       raise errors.pop unless errors.empty?
     end
     self
+  rescue Bot::JobCancelled
+    pool&.cancel
+    raise
   ensure
     if wait && pool && !pool.shutdown?
-      cancelled = true
+      pool.stop
       on_interrupt&.call
       pool.shutdown
       pool.wait_for_termination
@@ -69,14 +69,11 @@ class JobPool
       results   = Array.new(items.size)
       mutex     = Mutex.new
       condition = ConditionVariable.new
-      pool      = Concurrent::FixedThreadPool.new(jobs)
-      cancelled = false
+      pool      = Tasks.new(jobs)
       scope     = Utils::Tmp.scope
 
       items.each_with_index do |item, index|
         pool.post do
-          next if cancelled
-
           Thread.current.priority = priority if priority
           result = begin
             Bot::JobRestarted.check!
@@ -103,10 +100,11 @@ class JobPool
 
         output << result[:value]
       end
+    rescue Bot::JobCancelled
+      pool&.cancel
+      raise
     ensure
-      # Tasks not started are skipped; running ones finish. Killing a thread inside a subprocess call closes its pipes
-      # under the reader threads, and their IOError would replace the error that stopped the pool.
-      cancelled = true
+      pool&.stop
       pool&.shutdown
       pool&.wait_for_termination
     end

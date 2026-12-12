@@ -35,6 +35,9 @@ RSpec.describe Worker::UploadOrder do
     @job = Thread.new do
       [0, 1].api_peach(threads: 2, on_interrupt: order.method(:cancel)) do |pos|
         outcomes << [pos, order.wait(pos)]
+      rescue Bot::JobCancelled
+        outcomes << [pos, :cancelled]
+        raise
       ensure
         order.release(pos)
       end
@@ -58,7 +61,7 @@ RSpec.describe Worker::UploadOrder do
     ordered_job.raise(Bot::JobCancelled)
 
     Timeout.timeout(5) do
-      expect(outcomes.pop).to eq([1, false])
+      expect(outcomes.pop).to eq([1, :cancelled])
       release_first << true
       expect(outcomes.pop).to eq(Bot::JobCancelled)
     end

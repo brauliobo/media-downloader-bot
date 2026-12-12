@@ -1,41 +1,36 @@
 require 'rails_helper'
 
 RSpec.describe JobPool do
-  it 'drains work already running when its waiting caller is cancelled' do
-    events   = Queue.new
-    started  = Queue.new
-    release  = Queue.new
-    finished = []
-    executor = Concurrent::FixedThreadPool.new(1)
-    allow(Concurrent::FixedThreadPool).to receive(:new).with(1).and_return(executor)
-    allow(executor).to receive(:wait_for_termination).and_wrap_original do |wait, *args|
-      events << :waiting
-      wait.call(*args)
-    end
-
-    worker = Thread.new do
-      described_class.new(jobs: 1).each(%i[active queued]) do |item|
-        started << item
-        release.pop
-        finished << item
+  %i[each ordered_map].each do |method|
+    it "interrupts active #{method} tasks, waits for cleanup and skips queued work on cancellation" do
+      events  = Queue.new
+      release = Queue.new
+      worker  = Thread.new do
+        result = described_class.new(jobs: 1).public_send(method, %i[active queued]) do |item|
+          events << item
+          release.pop
+          events << :uploaded
+        ensure
+          events << :cleanup
+          release.pop
+        end
+        result.to_a if method == :ordered_map
+      rescue Bot::JobCancelled
+        events << :cancelled
       end
-    rescue Bot::JobCancelled
-      events << :cancelled
-    end
 
-    Timeout.timeout(5) do
-      expect(started.pop).to eq(:active)
-      expect(events.pop).to eq(:waiting)
-      worker.raise(Bot::JobCancelled)
-      expect(events.pop).to eq(:waiting)
-      release << true
-      expect(events.pop).to eq(:cancelled)
-      expect(finished).to eq([:active])
+      Timeout.timeout(5) do
+        expect(events.pop).to eq(:active)
+        worker.raise(Bot::JobCancelled)
+        expect(events.pop).to eq(:cleanup)
+        expect(events).to be_empty
+        release << true
+        expect(events.pop).to eq(:cancelled)
+      end
+    ensure
+      release.close
+      worker&.join(5)
     end
-  ensure
-    2.times { release << true }
-    worker&.join(5)
-    executor.wait_for_termination(5)
   end
 
   it 'returns before work finishes when waiting is disabled' do
