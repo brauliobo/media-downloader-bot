@@ -19,9 +19,9 @@ module Tracked
 
     # A queued job stops at once, a running one after the items in flight.
     def stop(id)
-      job = Job.with_pk!(id)
-      job.update(state: job.state == 'queued' ? 'stopped' : 'stopping') if job.state.in?(%w[queued running])
-      job.to_api
+      state = Sequel.case({ 'queued' => 'stopped' }, 'stopping', :state)
+      Job.where(id: id, state: %w[queued running]).update(state: state, updated_at: Time.now)
+      Job.with_pk!(id).to_api
     end
 
     def resume(id)
@@ -124,10 +124,11 @@ module Tracked
     end
 
     def run(id)
-      job = Job.with_pk!(id)
-      return unless job.state == 'queued'
+      now = Time.now
+      row = Job.where(id: id, state: 'queued').returning.update(state: 'running', started_at: now, updated_at: now).first
+      return unless row
 
-      job.update(state: 'running', started_at: Time.now)
+      job = Job.call(row)
       handler = handler_for(job.kind)
       seed(job, handler)
       describe(job, handler)
@@ -175,7 +176,7 @@ module Tracked
         break if threads.empty? && !handler.standing?(job)
 
         sleep @tick
-      rescue Sequel::DatabaseDisconnectError => e
+      rescue Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError => e
         warn "job #{job.id}: #{e.class}: #{e.message}"
         sleep @tick
       end

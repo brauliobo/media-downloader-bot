@@ -81,24 +81,29 @@ RSpec.describe Bot::UserQueue do
       expect(peak).to eq(3)
     end
 
-    it 'posts a Queued status while waiting and keeps it on acquire' do
-      queue = described_class.instance
-      queue.acquire(non_admin_id)
+    [true, false].each do |inline|
+      it "announces a wait only for inline work (inline=#{inline})" do
+        previous = ENV['WITH_WORKER']
+        ENV['WITH_WORKER'] = inline ? '1' : nil
+        queue = described_class.instance
+        msg   = msg_for(non_admin_id)
+        queue.acquire(non_admin_id)
+        allow(bot).to receive(:send_message).and_return(SymMash.new(message_id: 99))
+        allow(queue).to receive(:acquire).and_wrap_original do |acquire, user_id|
+          queue.release(user_id)
+          acquire.call(user_id)
+        end
 
-      sent = []
-      allow(bot).to receive(:send_message) { |_, t| sent << t; SymMash.new(message_id: 99) }
-      expect(bot).not_to receive(:delete_message)
-      msg = msg_for(non_admin_id)
+        queue.with_user_slot(bot, msg) { expect(msg.resp&.message_id).to eq(inline ? 99 : nil) }
 
-      t = Thread.new { queue.with_user_slot(bot, msg) { sleep 0.05 } }
-      sleep 0.1
-
-      expect(sent.last).to include(described_class::QUEUED_MSG)
-      expect(msg.resp.message_id).to eq(99)
-
-      queue.release(non_admin_id)
-      t.join
-
+        if inline
+          expect(bot).to have_received(:send_message).with(msg, described_class::QUEUED_MSG).once
+        else
+          expect(bot).not_to have_received(:send_message)
+        end
+      ensure
+        ENV['WITH_WORKER'] = previous
+      end
     end
 
     it 'releases the slot when the block raises' do

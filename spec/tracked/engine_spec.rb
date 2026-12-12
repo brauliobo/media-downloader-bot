@@ -99,18 +99,22 @@ RSpec.describe Tracked::Engine do
     settled(job[:id], 'stopped')
   end
 
-  it 'goes on with a job when the database drops its connection, as it does when it restarts' do
-    dropped = false
-    handler = handler_class.new
-    handler.define_singleton_method(:standing?) { |_job| dropped ? true : (dropped = true; raise Sequel::DatabaseDisconnectError, 'terminating connection') }
-    engine = described_class.new({ 'fake' => handler }, tick: 0.01)
-    job    = engine.start(kind: 'fake', params: { keys: [] })
+  it 'keeps polling through a disconnect and refused connections during a database restart' do
+    errors = [Sequel::DatabaseDisconnectError, Sequel::DatabaseConnectionError, Sequel::DatabaseConnectionError]
+    ready  = Queue.new
+    handler.define_singleton_method(:standing?) do |_job|
+      raise errors.shift if errors.any?
 
-    expect { Timeout.timeout(5) { sleep 0.01 until dropped } }.to output(/DatabaseDisconnectError/).to_stderr
+      ready << true if ready.empty?
+      true
+    end
+    job = engine.start(kind: 'fake', params: { keys: [] })
+
+    Timeout.timeout(5) { ready.pop }
     engine.add(job[:id], 'late')
     Timeout.timeout(5) { sleep 0.01 until JobItem.first(key: 'late').status == 'done' }
-    expect(Job[job[:id]].state).to eq('running')
     engine.stop(job[:id])
+    settled(job[:id], 'stopped')
   end
 
   it 'lets the handler tell an item added to a job that it waits, or settle it at once, but not one it already had' do
@@ -166,15 +170,14 @@ RSpec.describe Tracked::Engine do
     expect(settled(job[:id], 'completed').counts).to eq('done' => 3)
   end
 
-  it 'stops a queued job at once' do
-    gate = Queue.new
-    engine = described_class.new({ 'fake' => handler_class.new(gate: gate) }, tick: 0.01)
-    engine.start(kind: 'fake', parallel: 1, params: { keys: %w[a] })
-    queued = engine.start(kind: 'fake', params: { keys: %w[b] })
+  it 'leaves a stopped job alone when its queued runner starts' do
+    job = Job.create(kind: 'fake', state: 'queued', parallel: 1, params: { keys: %w[a] })
 
-    expect(engine.stop(queued[:id])).to include(state: 'stopped')
-    gate << :go
-    Timeout.timeout(5) { sleep 0.01 until Job.unfinished.empty? }
+    expect(engine.stop(job.id)).to include(state: 'stopped')
+    engine.send(:run, job.id)
+
+    expect(job.refresh.state).to eq('stopped')
+    expect(job.items).to be_empty
   end
 
   it 'changes the parallelism of a job, with no ceiling but one slot' do

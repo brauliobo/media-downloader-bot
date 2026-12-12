@@ -47,16 +47,12 @@ module Bot
       end
     end
 
-    # Parent-side dispatch wrapper: posts a "Queued" status via bot when the user
-    # is at the limit, blocks until a slot frees, then yields. The worker replaces
-    # that status with its active progress message.
-    # Must run in the bot's main process so all messages share queue state.
     def with_user_slot(bot, msg)
       return yield if Jobs.stop_command?(msg.text)
 
       user_id = msg.from.id
       admin   = Bot::MsgHelpers.from_admin?(msg)
-      msg.resp = self.class.announce(bot, msg) if !admin && queued?(user_id)
+      msg.resp = self.class.announce(bot, msg) if ENV['WITH_WORKER'] && !admin && queued?(user_id)
       with_slot(user_id, admin: admin) do
         yield
       end
