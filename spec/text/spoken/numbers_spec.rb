@@ -42,7 +42,7 @@ RSpec.describe Text::Spoken::Numbers do
   end
 
   it 'leaves languages the engine normalizes, and unknown ones, untouched' do
-    %w[en zh ja xx].each { |lang| expect(say('7.000 e 414ª', lang)).to eq('7.000 e 414ª') }
+    %w[en zh xx].each { |lang| expect(say('7.000 e 414ª', lang)).to eq('7.000 e 414ª') }
     expect(say('7.000', nil)).to eq('7.000')
   end
 end

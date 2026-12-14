@@ -6,12 +6,12 @@
     "build": "vite build"
   },
   "dependencies": {
-    "vue": "3.6.0-rc.10"
+    "vue": "3.6.0-rc.19"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.9",
+    "@vitejs/plugin-vue": "^6.1.1",
     "pug": "^3.0.4",
-    "vite": "^8.3.2",
-    "vite-plugin-ruby": "^5.2.5"
+    "vite": "^8.4.2",
+    "vite-plugin-ruby": "^5.2.6"
   }
 }
