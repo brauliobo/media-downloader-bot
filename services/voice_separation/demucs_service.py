@@ -7,6 +7,7 @@ from pathlib import Path
 import setproctitle
 import torch
 from demucs.api import Separator, save_audio
+from demucs.audio import AudioFile
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
@@ -49,8 +50,13 @@ def separate(file: UploadFile = File(...)):
 
     try:
         copy_upload(file, input_path)
+        wav = AudioFile(input_path).read(
+            streams=0,
+            samplerate=separator.samplerate,
+            channels=separator.audio_channels,
+        )
         with lock:
-            _, sources = separator.separate_audio_file(input_path)
+            _, sources = separator.separate_tensor(wav, separator.samplerate)
         vocals = sources["vocals"]
         non_vocals = torch.zeros_like(vocals)
         for name, source in sources.items():
@@ -69,10 +75,10 @@ def separate(file: UploadFile = File(...)):
             filename="stems.zip",
             background=BackgroundTask(workdir.cleanup),
         )
-    except HTTPException:
+    except (HTTPException, KeyboardInterrupt, SystemExit):
         workdir.cleanup()
         raise
-    except Exception as error:
+    except BaseException as error:
         workdir.cleanup()
         raise HTTPException(status_code=422, detail=f"voice separation failed: {error}") from error
 
