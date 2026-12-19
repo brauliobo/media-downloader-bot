@@ -49,7 +49,7 @@ class Subtitler
     def infer params
       url = "#{api.scheme}://#{api.host}:#{api.port}/inference"
       res = Utils::HTTP.post(url, params)
-      Utils::HTTP.assert_ok!(res, 'TTS')
+      Utils::HTTP.assert_ok!(res, 'whisper.cpp')
 
       Subtitle.from_whisper_verbose_json(res.body)
     end

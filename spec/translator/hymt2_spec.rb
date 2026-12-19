@@ -109,8 +109,9 @@ RSpec.describe Translator::HyMT2 do
   end
 
   it 'gives up on a request the backend lost after the translator timeout, not the client default of 30 minutes' do
-    allow(Utils::HTTP).to receive(:post).and_return(response)
-    expect(Utils::HTTP).to receive(:client).with(timeout: Translator::LlamacppApi::REQUEST_TIMEOUT).and_call_original
+    agent = stub_http_client
+    expect(Utils::HTTP).to receive(:client).with(timeout: Translator::LlamacppApi::REQUEST_TIMEOUT).and_return(agent)
+    allow(agent).to receive(:post).and_return(response)
 
     backend.translate('Hello.', from: 'en', to: 'es')
 

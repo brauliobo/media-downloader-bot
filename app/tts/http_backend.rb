@@ -54,7 +54,6 @@ class TTS
       kwargs.each { |key, value| form[key.to_s] = value.to_s }
 
       response = post_form(
-        Utils::HTTP.client(timeout: REQUEST_TIMEOUT),
         "#{base_url}#{batch_synth_path}",
         form,
         speaker_wav || ENV['SPEAKER_WAV']
@@ -74,14 +73,14 @@ class TTS
     private
 
     def http_synthesize(text:, lang:, out_path:, speaker_wav: nil, **kwargs)
-      agent, url = Utils::HTTP.client(timeout: REQUEST_TIMEOUT), "#{self.base_url}#{self.synth_path}"
+      url = "#{self.base_url}#{self.synth_path}"
       clean_text = text.to_s.encode('UTF-8', invalid: :replace, undef: :replace, replace: '')
       segments = self.segment ? segment_text(clean_text, self.segment_chars) : [clean_text]
 
       Utils::Tmp.dir('tts-') do |dir|
         wavs = []
         segments.each_with_index do |payload, idx|
-          wavs << synth_segment(agent, url, payload, lang, speaker_wav, kwargs, dir, idx + 1)
+          wavs << synth_segment(url, payload, lang, speaker_wav, kwargs, dir, idx + 1)
         end
         assemble_output(wavs, out_path, dir)
       end
@@ -115,26 +114,26 @@ class TTS
       final
     end
 
-    def synth_segment(agent, url, payload, lang, speaker_wav, kwargs, dir, idx)
+    def synth_segment(url, payload, lang, speaker_wav, kwargs, dir, idx)
       wav = File.join(dir, format('%04d.wav', idx))
       spk_wav = speaker_wav || ENV['SPEAKER_WAV']
       file_path = spk_wav if spk_wav && !spk_wav.empty? && File.exist?(spk_wav)
       form = { 'text' => payload, 'language' => lang }
       kwargs.each { |k, v| form[k.to_s] = v.to_s }
 
-      res = post_form(agent, url, form, file_path)
+      res = post_form(url, form, file_path)
       Utils::HTTP.assert_ok!(res, 'TTS')
 
       File.binwrite(wav, res.body)
       wav
     end
 
-    def post_form(_agent, url, form, file_path)
-      return Utils::HTTP.post(url, form) unless file_path
+    def post_form(url, form, file_path)
+      return Utils::HTTP.post(url, form, timeout: REQUEST_TIMEOUT) unless file_path
 
       File.open(file_path) do |file|
         form['audio'] = file
-        Utils::HTTP.post(url, form)
+        Utils::HTTP.post(url, form, timeout: REQUEST_TIMEOUT)
       end
     end
 

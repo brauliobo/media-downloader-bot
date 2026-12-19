@@ -39,8 +39,7 @@ module AI
     def self.cut?(parsed) = parsed.done_reason == 'length'
 
     def self.request(payload)
-      Utils::HTTP.client(timeout: TIMEOUT) # the thread's agent keeps the timeout the last service asked of it, a TTS call leaves it 2 minutes
-      res = Utils::HTTP.post "#{API}/api/chat", payload.to_json
+      res = Utils::HTTP.post "#{API}/api/chat", payload.to_json, timeout: TIMEOUT
       raise "Ollama API HTTP error: #{res.code}" unless res.code.to_i == 200
       parsed = SymMash.new JSON.parse res.body
       raise "Ollama API error: #{parsed.error}" if parsed.error

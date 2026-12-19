@@ -15,7 +15,6 @@ module Utils
 
       def default_timeout = ENV['HTTP_TIMEOUT']&.to_i || 30.minutes
 
-      # The timeout is remembered per thread: the agent a retry builds after #reset! keeps it, instead of falling back to the default.
       def client(timeout: default_timeout)
         agent = Thread.current[:utils_http] ||= Mechanize.new { |shared|
           shared.keep_alive = false
@@ -26,7 +25,6 @@ module Utils
         agent.open_timeout = timeout
         agent.read_timeout = timeout
         agent.write_timeout = timeout
-        Thread.current[:utils_http_timeout] = timeout
         agent
       end
 
@@ -38,18 +36,19 @@ module Utils
 
       delegate_missing_to :client
 
-      def post(...) = request(:post, ...)
-      def get(...)  = request(:get, ...)
+      def post(*args, timeout: default_timeout, **kwargs) = request(:post, *args, timeout: timeout, **kwargs)
+      def get(*args, timeout: default_timeout, **kwargs)  = request(:get, *args, timeout: timeout, **kwargs)
 
       # A service base URL, however it was written, with the path of one of its endpoints.
       def url(base, path = '') = "#{base.to_s.delete_suffix('/')}#{path}"
 
       # Each attempt re-reads its uploads from the start, or a retried POST would send an empty file.
-      def request(verb, *args, **kwargs)
+      # Passing timeout per request keeps retries on the caller's timeout without leaking it across services on the same thread.
+      def request(verb, *args, timeout: default_timeout, **kwargs)
         uploads = [*args, kwargs].grep(Hash).flat_map(&:values).select { _1.respond_to?(:rewind) }
         Retry.http do
           uploads.each(&:rewind)
-          (Thread.current[:utils_http] || client(timeout: Thread.current[:utils_http_timeout] || default_timeout)).public_send(verb, *args, **kwargs)
+          client(timeout: timeout).public_send(verb, *args, **kwargs)
         end
       end
       private :request

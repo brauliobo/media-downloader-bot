@@ -12,15 +12,21 @@ RSpec.describe Utils::HTTP do
     end
   end
 
-  describe '.reset!' do
-    it 'keeps the timeout the caller set for the next request, so a retry does not wait the 30 minutes default' do
-      allow_any_instance_of(Mechanize).to receive(:post).and_return(:ok)
-      described_class.client(timeout: 120)
+  describe '.post' do
+    it 'keeps the caller timeout across retries after #reset! without leaking it to later requests' do
+      seen_timeouts = []
+      allow(Kernel).to receive(:sleep)
+      allow_any_instance_of(Mechanize).to receive(:post) do |agent, *|
+        seen_timeouts << agent.read_timeout
+        raise EOFError if seen_timeouts.size == 1
 
-      described_class.reset!
+        :ok
+      end
+
+      described_class.post('http://example.test', '{}', timeout: 120)
       described_class.post('http://example.test', '{}')
 
-      expect(Thread.current[:utils_http]).to have_attributes(read_timeout: 120, open_timeout: 120, write_timeout: 120)
+      expect(seen_timeouts).to eq([120, 120, described_class.default_timeout])
     end
   end
 

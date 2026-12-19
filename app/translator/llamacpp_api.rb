@@ -49,8 +49,7 @@ class Translator
         temperature: 0,
         max_tokens:  512,
       }
-      Utils::HTTP.client(timeout: REQUEST_TIMEOUT)
-      response = Utils::HTTP.post Utils::HTTP.url(llama_api_host, API_PATH), opts.to_json, HEADERS
+      response = Utils::HTTP.post Utils::HTTP.url(llama_api_host, API_PATH), opts.to_json, HEADERS, timeout: REQUEST_TIMEOUT
       JSON.parse(response.body).fetch('choices').fetch(0).fetch('message').fetch('content').strip
     end
 
